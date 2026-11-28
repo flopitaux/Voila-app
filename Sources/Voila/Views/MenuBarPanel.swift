@@ -268,6 +268,15 @@ struct DayTimeline: View {
             ScrollView {
                 ZStack(alignment: .topLeading) {
                     grid(hours)
+                    if isToday {
+                        // What the timeline scrolls to when it opens. (The line itself is placed
+                        // with an offset, which a scroll view doesn't see.)
+                        VStack(spacing: 0) {
+                            Color.clear.frame(height: max(0, y(now, in: hours)))
+                            Color.clear.frame(height: 1).id("now")
+                        }
+                        .allowsHitTesting(false)
+                    }
                     if isToday { nowLine(hours) }   // under the blocks: the meeting that is on is highlighted itself
                     GeometryReader { geo in
                         let width = geo.size.width - gutter
@@ -328,7 +337,6 @@ struct DayTimeline: View {
         }
         .frame(height: 8)
         .offset(y: y(now, in: hours) - 4)
-        .id("now")
         .allowsHitTesting(false)
     }
 }
