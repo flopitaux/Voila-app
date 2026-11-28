@@ -7,6 +7,7 @@ A native macOS floating panel for your **Google Tasks**: always on top, with sta
 ## Features
 
 - **Always on top**: a floating panel visible on every Space and over full-screen apps. Drag it anywhere; it remembers its position and size.
+- **Sidebar** (⋯ → Sidebar): dock the panel to the left or right edge of the screen at full height instead of floating. **Hide When Not in Use** fades it away about a second after the pointer leaves and brings it back when the pointer touches that edge. Compact mode is off while docked.
 - **Standard macOS window**: real traffic lights, so you get the usual close, minimize (⌘M), zoom and the green button's tiling menu, plus a **Window** menu (Close ⌘W, Minimize, Zoom, Show Voilà ⌘0, Compact ⌘⇧C). Closing hides the panel but Voilà keeps running and timers keep counting. Click the **Dock icon** or the menu bar icon to bring it back. Voilà also shows in the Dock and ⌘-Tab.
 - **Compact pill**: collapse to a slim pill showing the running task, a large live timer, a breathing focus dot and a progress line along the bottom edge (raspberry once over the estimate); it keeps the panel's width (⤡ or ⌘⇧C to switch). Starting a task collapses to the pill automatically; pausing it expands back to the full panel.
 - **Focus card**: start a task (▶). The card shows a live clock and a ring filling toward your estimate, with an orange overtime arc and a `+12m` chip once you go over.

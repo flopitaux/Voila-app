@@ -278,11 +278,11 @@ struct FocusCard: View {
             }
             .padding(14)
             .background {
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .fill(Theme.surface)
-                    .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
                         .fill(Theme.tint.opacity(track.isRunning ? 0.09 : 0.04)))
-                    .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
                         .strokeBorder(Theme.tint.opacity(track.isRunning ? 0.28 : 0.12), lineWidth: 1))
             }
             .overlay(alignment: .topTrailing) {
@@ -334,7 +334,7 @@ private struct SectionDropTarget: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .fill(Theme.tint.opacity(targeted ? 0.15 : 0)))
             .dropDestination(for: String.self) { ids, _ in
                 guard let id = ids.first, let task = model.store.task(withID: id) else { return false }
@@ -388,19 +388,22 @@ private struct EmptyState: View {
     var laterCount: Int
 
     var body: some View {
-        VStack(spacing: 6) {
-            Image(systemName: hasDone ? "sparkles" : "sun.max")
-                .font(.voila(30))
-                .foregroundStyle(Theme.accent)
-                .symbolEffect(.bounce, value: hasDone)
-            Text(hasDone ? "All done for now!" : "Nothing for now")
-                .font(.voila(15, .semibold))
+        // Two quiet lines, so an empty Now doesn't take the room of three tasks.
+        VStack(spacing: 2) {
+            HStack(spacing: 6) {
+                Image(systemName: hasDone ? "sparkles" : "sun.max")
+                    .font(.voila(13, .semibold))
+                    .foregroundStyle(Theme.accent)
+                    .symbolEffect(.bounce, value: hasDone)
+                Text(hasDone ? "All done for now!" : "Nothing for now")
+                    .font(.voila(12.5, .semibold))
+            }
             Text(hasDone ? "Enjoy it ✨" : laterCount > 0 ? "Pick a task from Later with ☀︎ or ▶." : "Add a task with +, then bring it to Now.")
                 .font(.voila(11))
                 .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 24)
+        .padding(.vertical, 8)
     }
 }
 
@@ -572,8 +575,8 @@ private struct AddTaskBar: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .background(Theme.background,
-                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
             .strokeBorder(Theme.tint.opacity(focused ? 0.45 : 0.15), lineWidth: 1))
         .shadow(color: .black.opacity(0.25), radius: 10, y: 3)
         .animation(.smooth(duration: 0.2), value: focused)

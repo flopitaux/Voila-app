@@ -35,7 +35,12 @@ final class FloatingPanel: NSPanel {
     override var canBecomeMain: Bool { true }
 }
 
-/// Owns the panel and handles show/hide and expanded ↔ compact resizing.
+/// The screen edge the panel is docked to as a full-height sidebar.
+enum DockEdge: String, CaseIterable {
+    case left, right
+}
+
+/// Owns the panel and handles show/hide, expanded ↔ compact resizing and docking to a screen edge.
 @MainActor
 final class PanelController {
     static let expandedDefault = NSSize(width: 380, height: 600)
@@ -92,6 +97,124 @@ final class PanelController {
         }
     }
 
+    // MARK: Sidebar (docked to a screen edge)
+
+    private(set) var dock: DockEdge?
+    /// Docked only: fade away when the pointer has left, come back when it touches the edge.
+    var autoHides = false { didSet { updateEdgeWatch() } }
+    private var isTuckedAway = false
+    private var pointerLeftAt: Date?
+    private var edgeWatch: Timer?
+    private var screenObserver: NSObjectProtocol?
+    /// Space left around the docked panel, so it keeps its rounded, floating look.
+    private static let dockMargin: CGFloat = 6
+
+    /// Docks the panel to an edge of its screen at full height, or (nil) lets it float again
+    /// where it was.
+    func setDock(_ edge: DockEdge?, animated: Bool = true) {
+        guard edge != dock else { return }
+        if dock == nil { saveFrame() }   // remember the floating frame before leaving it
+        dock = edge
+        reveal()
+        if edge == nil {
+            panel.isMovable = true
+            applyLimits(compact: false)
+            let size = Self.savedExpandedSize
+            let saved = UserDefaults.standard.string(forKey: "panelTopLeft").map(NSPointFromString)
+            let top = saved ?? NSPoint(x: panel.frame.minX, y: panel.frame.maxY)
+            setFrame(NSRect(x: top.x, y: top.y - size.height, width: size.width, height: size.height), animated: animated)
+        } else {
+            panel.isMovable = false
+            applyDockFrame(animated: animated)
+        }
+        if screenObserver == nil {
+            screenObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { if self?.dock != nil { self?.applyDockFrame(animated: false) } }
+            }
+        }
+        updateEdgeWatch()
+    }
+
+    /// The docked frame: the panel's width, the screen's usable height, against the edge.
+    private func dockFrame() -> NSRect? {
+        guard let dock, let visible = (panel.screen ?? NSScreen.main)?.visibleFrame else { return nil }
+        let margin = Self.dockMargin
+        let width = min(max(panel.frame.width, 320), 640)
+        let x = dock == .left ? visible.minX + margin : visible.maxX - margin - width
+        return NSRect(x: x, y: visible.minY + margin, width: width, height: visible.height - margin * 2)
+    }
+
+    private func applyDockFrame(animated: Bool) {
+        guard let frame = dockFrame() else { return }
+        // Width stays adjustable; the height is the screen's.
+        panel.minSize = NSSize(width: 320, height: frame.height)
+        panel.maxSize = NSSize(width: 640, height: frame.height)
+        setFrame(frame, animated: animated)
+    }
+
+    private func setFrame(_ frame: NSRect, animated: Bool) {
+        guard animated else { panel.setFrame(frame, display: true); return }
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.28
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            panel.animator().setFrame(frame, display: true)
+        }
+    }
+
+    private func updateEdgeWatch() {
+        edgeWatch?.invalidate()
+        edgeWatch = nil
+        guard dock != nil, autoHides else { reveal(); return }
+        // Default run loop mode only: it doesn't fire while a menu or a drag is tracking,
+        // so the sidebar never fades under an open menu.
+        edgeWatch = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.checkPointer() }
+        }
+    }
+
+    private func checkPointer() {
+        guard let dock, panel.isVisible, !panel.isMiniaturized, let screen = panel.screen else { return }
+        let mouse = NSEvent.mouseLocation
+        if isTuckedAway {
+            // Back when the pointer reaches the screen edge the sidebar lives on.
+            let atEdge = dock == .left ? mouse.x <= screen.frame.minX + 2 : mouse.x >= screen.frame.maxX - 2
+            if atEdge && mouse.y >= screen.frame.minY && mouse.y <= screen.frame.maxY { reveal() }
+            return
+        }
+        // Stays while the pointer is over it, while you type in it, or while it shows a sheet.
+        let busy = panel.frame.insetBy(dx: -16, dy: -16).contains(mouse)
+            || panel.attachedSheet != nil
+            || (panel.isKeyWindow && panel.firstResponder is NSTextView)
+        if busy { pointerLeftAt = nil; return }
+        if let left = pointerLeftAt {
+            if Date().timeIntervalSince(left) > 0.9 { tuckAway() }
+        } else {
+            pointerLeftAt = Date()
+        }
+    }
+
+    private func tuckAway() {
+        guard !isTuckedAway else { return }
+        isTuckedAway = true
+        panel.ignoresMouseEvents = true
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.22
+            panel.animator().alphaValue = 0
+        }
+    }
+
+    private func reveal() {
+        pointerLeftAt = nil
+        guard isTuckedAway else { return }
+        isTuckedAway = false
+        panel.ignoresMouseEvents = false
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.16
+            panel.animator().alphaValue = 1
+        }
+    }
+
     /// Called whenever the panel is shown, closed, minimized or restored.
     var onVisibilityChange: ((Bool) -> Void)?
 
@@ -103,6 +226,7 @@ final class PanelController {
     }
 
     func show() {
+        reveal()
         if panel.isMiniaturized { panel.deminiaturize(nil) }
         NSApp.activate()
         panel.makeKeyAndOrderFront(nil)
@@ -113,6 +237,7 @@ final class PanelController {
     func minimize() { panel.performMiniaturize(nil) }
 
     func setCompact(_ compact: Bool) {
+        guard dock == nil else { return }   // the sidebar is always the full panel
         let top = NSPoint(x: panel.frame.minX, y: panel.frame.maxY)
         if compact { saveFrame() }
         let size = compact ? Self.compactSize : Self.savedExpandedSize
@@ -141,6 +266,15 @@ final class PanelController {
     }
 
     private func saveFrame() {
+        if dock != nil {
+            // Docked: only the width is the user's; keep it for the floating panel too, and
+            // put the panel back against its edge after a resize.
+            var size = Self.savedExpandedSize
+            size.width = panel.frame.width
+            UserDefaults.standard.set(NSStringFromSize(size), forKey: "panelExpandedSize")
+            if !panel.inLiveResize, let frame = dockFrame(), frame != panel.frame { panel.setFrame(frame, display: true) }
+            return
+        }
         UserDefaults.standard.set(NSStringFromPoint(NSPoint(x: panel.frame.minX, y: panel.frame.maxY)),
                                   forKey: "panelTopLeft")
         if panel.frame.height > Self.compactHeight + 10 {

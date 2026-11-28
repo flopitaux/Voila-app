@@ -284,7 +284,7 @@ private struct MeetingRow: View {
         .padding(.vertical, 7)
         .opacity(isPast || meeting.isDeclined ? 0.5 : 1)
         .background {
-            let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+            let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
             // Your reply shows in the row itself: a plain card when accepted, hatched for Maybe,
             // an empty dashed outline when you haven't answered, dimmed and struck through when declined.
             let unanswered = meeting.myResponse == .needsAction
@@ -347,7 +347,7 @@ private struct ConnectCalendarCard: View {
             }
         }
         .padding(14)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.cardStroke))
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.cardStroke))
     }
 }

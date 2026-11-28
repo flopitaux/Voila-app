@@ -47,7 +47,7 @@ private struct ErrorBanner: View {
             .font(.voila(11))
             .foregroundStyle(.white)
             .padding(10)
-            .background(Theme.overdue.gradient, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(Theme.overdue.gradient, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             .padding(8)
             .transition(.move(edge: .top).combined(with: .opacity))
             .task(id: message) {

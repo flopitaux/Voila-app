@@ -130,7 +130,7 @@ struct MeetingCardView: View {
     private static let columnWidth: CGFloat = 460
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 34, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
         Group {
             if meetings.count == 1, let meeting = meetings.first {
                 MeetingDetail(meeting: meeting, stacked: false, onJoin: { onJoin(meeting) },
@@ -151,8 +151,8 @@ struct MeetingCardView: View {
                                     .frame(width: Self.columnWidth)
                                     .frame(maxHeight: .infinity, alignment: .top)
                                     .background(Theme.surface.opacity(0.55),
-                                                in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                                    .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous)
+                                                in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
                                         .strokeBorder(Theme.cardStroke))
                             }
                         }
@@ -366,8 +366,8 @@ private struct MeetingDetail: View {
         }
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Theme.cardStroke))
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.cardStroke))
     }
 
     /// "✓ Accepted 4" with the names underneath: on one line, or, for colleagues, one per line

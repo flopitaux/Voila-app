@@ -101,7 +101,7 @@ struct TaskRow: View {
         // Card: each task stands on its own. Now cards are raised, the running one is tinted,
         // Later cards are flatter.
         .background {
-            let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+            let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
             shape
                 .fill(Theme.surface.opacity(isLater ? 0.6 : 1))
                 .overlay(shape.fill(track.isRunning ? Theme.tint.opacity(0.16) : cardTint))
@@ -144,8 +144,8 @@ struct TaskRow: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 7)
-                    .background(Theme.background, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(.primary.opacity(0.12)))
+                    .background(Theme.background, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(.primary.opacity(0.12)))
                     .shadow(color: .black.opacity(0.2), radius: 8, y: 3)
                     .padding(.leading, 40)
                     .padding(.trailing, 8)

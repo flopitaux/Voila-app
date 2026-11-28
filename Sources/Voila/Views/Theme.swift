@@ -68,7 +68,7 @@ enum Theme {
     static let ring = AngularGradient(colors: [tint, tint2, tint], center: .center,
                                       startAngle: .degrees(-90), endAngle: .degrees(270))
 
-    static let panelRadius: CGFloat = 26
+    static let panelRadius: CGFloat = 16
 
     /// Panel background: warm off-white in light mode, deep plum-charcoal in dark mode.
     static let background = Color(nsColor: NSColor(name: "VoilaBackground") { appearance in

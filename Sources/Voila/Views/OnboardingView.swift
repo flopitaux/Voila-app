@@ -36,7 +36,7 @@ struct OnboardingView: View {
                     }
                     .textFieldStyle(.plain)
                     .padding(10)
-                    .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                 }
 
                 if let error {

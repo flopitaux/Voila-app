@@ -43,6 +43,9 @@ final class AppModel {
     /// Whether the add-task field is expanded (otherwise only the + button shows).
     var isAddingTask = false
     private(set) var isPanelVisible = true
+    /// The panel as a full-height sidebar against a screen edge (nil: floating window).
+    private(set) var dockEdge = DockEdge(rawValue: UserDefaults.standard.string(forKey: "panelDock") ?? "")
+    private(set) var sidebarAutoHides = UserDefaults.standard.bool(forKey: "sidebarAutoHides")
     /// Leading space reserved for the standard close/minimize/zoom buttons.
     private(set) var trafficLightsInset: CGFloat = 78
     private(set) var launchAtLogin = SMAppService.mainApp.status == .enabled
@@ -127,6 +130,8 @@ final class AppModel {
         panel = controller
         controller.onVisibilityChange = { [weak self] visible in self?.isPanelVisible = visible }
         trafficLightsInset = controller.trafficLightsInset
+        controller.autoHides = sidebarAutoHides
+        if dockEdge != nil { controller.setDock(dockEdge, animated: false) }
         controller.show()
         #if DEBUG
         if isDemo {
@@ -320,7 +325,22 @@ final class AppModel {
         isAddingTask = true
     }
 
+    /// Docks the panel to a screen edge as a sidebar, or lets it float again.
+    func setDock(_ edge: DockEdge?) {
+        if edge != nil, isCompact { setCompact(false) }
+        dockEdge = edge
+        UserDefaults.standard.set(edge?.rawValue, forKey: "panelDock")
+        panel?.setDock(edge)
+    }
+
+    func setSidebarAutoHides(_ hides: Bool) {
+        sidebarAutoHides = hides
+        UserDefaults.standard.set(hides, forKey: "sidebarAutoHides")
+        panel?.autoHides = hides
+    }
+
     func setCompact(_ compact: Bool) {
+        guard dockEdge == nil || !compact else { return }   // a sidebar is never the pill
         withAnimation(.smooth(duration: 0.3)) { isCompact = compact }
         UserDefaults.standard.set(compact, forKey: "compact")
         panel?.setCompact(compact)
@@ -465,6 +485,19 @@ struct MenuBarSettingsItems: View {
 
     var body: some View {
         Button(model.isCompact ? "Expand Panel" : "Compact Panel") { model.setCompact(!model.isCompact) }
+            .disabled(model.dockEdge != nil)
+        Menu("Sidebar") {
+            Picker("Dock to Screen Edge", selection: Binding(get: { model.dockEdge?.rawValue ?? "" },
+                                                             set: { model.setDock(DockEdge(rawValue: $0)) })) {
+                Text("Off (Floating Panel)").tag("")
+                Text("Left Edge").tag(DockEdge.left.rawValue)
+                Text("Right Edge").tag(DockEdge.right.rawValue)
+            }
+            .pickerStyle(.inline)
+            Toggle("Hide When Not in Use", isOn: Binding(get: { model.sidebarAutoHides },
+                                                         set: { model.setSidebarAutoHides($0) }))
+                .disabled(model.dockEdge == nil)
+        }
         Divider()
         Toggle("Launch at Login", isOn: Binding(get: { model.launchAtLogin },
                                                set: { model.setLaunchAtLogin($0) }))

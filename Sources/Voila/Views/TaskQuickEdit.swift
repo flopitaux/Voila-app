@@ -24,7 +24,7 @@ struct TaskQuickEdit: View {
                 .textFieldStyle(.plain)
                 .font(.voila(14, .semibold))
                 .padding(8)
-                .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .onSubmit { saveTitle(); dismiss() }
 
             VStack(alignment: .leading, spacing: 8) {
@@ -52,7 +52,7 @@ struct TaskQuickEdit: View {
                                 .padding(.vertical, 6)
                                 .foregroundStyle(selected ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
                                 .background(selected ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.cardStroke),
-                                            in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                            in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -65,8 +65,8 @@ struct TaskQuickEdit: View {
                     .font(.voila(12))
                     .padding(.horizontal, 8)
                     .padding(.vertical, 6)
-                    .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .strokeBorder(Theme.overdue.opacity(customInvalid ? 0.8 : 0), lineWidth: 1))
                     .onSubmit {
                         if let seconds = DurationFormat.parse(custom), seconds > 0 { setEstimate(seconds) }
@@ -167,7 +167,7 @@ struct TaskQuickEdit: View {
                             .padding(.vertical, 6)
                             .foregroundStyle(selected ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
                             .background(selected ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.cardStroke),
-                                        in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                        in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
