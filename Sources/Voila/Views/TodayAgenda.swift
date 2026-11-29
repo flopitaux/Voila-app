@@ -121,6 +121,7 @@ struct TodayAgenda: View {
             Button { dayOffset = 0 } label: {
                 Text("Today")
                     .font(.voila(11, .semibold))
+                    .fixedSize()   // never wraps in a narrow sidebar
                     .foregroundStyle(showsToday ? AnyShapeStyle(Theme.tint2) : AnyShapeStyle(.secondary))
                     .padding(.horizontal, 9)
                     .padding(.vertical, 3)

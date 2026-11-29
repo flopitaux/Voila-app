@@ -4,7 +4,8 @@ struct RootView: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Theme.panelRadius, style: .continuous)
+        // Docked as a sidebar, the panel is flush with the screen edge: square corners.
+        let shape = RoundedRectangle(cornerRadius: model.dockEdge == nil ? Theme.panelRadius : 0, style: .continuous)
         ZStack {
             if !model.showsTasks {
                 OnboardingView()

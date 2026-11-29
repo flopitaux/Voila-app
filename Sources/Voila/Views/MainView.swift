@@ -94,6 +94,7 @@ private struct Header: View {
                 Text("Voilà")
                     .font(.voila(20, .bold))
                     .lineLimit(1)
+                    .fixedSize()
 
                 // List picker (only when there's more than one Google Tasks list).
                 if store.lists.count > 1 {
@@ -130,10 +131,16 @@ private struct Header: View {
                     .rotationEffect(.degrees(store.isLoading ? 360 : 0))
                     .animation(store.isLoading ? .linear(duration: 0.9).repeatForever(autoreverses: false)
                                                : .default, value: store.isLoading)
-                IconButton(systemImage: "rectangle.compress.vertical", help: "Compact mode") {
-                    model.setCompact(true)
+                IconButton(systemImage: model.dockEdge == .left ? "sidebar.left" : "sidebar.right",
+                           help: model.dockEdge == nil ? "Dock as a sidebar on the nearest screen edge"
+                                                       : "Back to a floating panel",
+                           active: model.dockEdge != nil) {
+                    model.toggleSidebar()
                 }
                 Menu {
+                    Button("Compact Panel") { model.setCompact(true) }
+                        .disabled(model.dockEdge != nil)
+                    Divider()
                     Toggle("Launch at Login", isOn: Binding(get: { model.launchAtLogin },
                                                            set: { model.setLaunchAtLogin($0) }))
                     Toggle("Show in Dock", isOn: Binding(get: { model.showInDock },
@@ -150,6 +157,11 @@ private struct Header: View {
                     if model.updater.isAvailable {
                         Button("Check for Updates…") { model.updater.checkForUpdates() }
                             .disabled(!model.updater.canCheckForUpdates)
+                        Toggle("Check for Updates Automatically", isOn: Binding(get: { model.updater.checksAutomatically },
+                                                                                set: { model.updater.setChecksAutomatically($0) }))
+                        Toggle("Install Updates Automatically", isOn: Binding(get: { model.updater.installsAutomatically },
+                                                                              set: { model.updater.setInstallsAutomatically($0) }))
+                            .disabled(!model.updater.checksAutomatically)
                     }
                     Button("Quit Voilà") { NSApp.terminate(nil) }
                 } label: {

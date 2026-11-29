@@ -2,14 +2,17 @@ import Foundation
 import Observation
 import Sparkle
 
-/// Auto-updates via Sparkle. Checks the appcast daily (configured in Info.plist) and asks before
-/// installing; "Check for Updates…" triggers a check on demand.
+/// Auto-updates via Sparkle. Checks the appcast at launch and daily (Info.plist) and asks before
+/// installing, unless automatic installs are on; "Check for Updates…" checks on demand.
 @MainActor
 @Observable
 final class Updater {
     @ObservationIgnored private var controller: SPUStandardUpdaterController?
     @ObservationIgnored private var observation: NSKeyValueObservation?
     private(set) var canCheckForUpdates = false
+    /// Mirrors of Sparkle's own settings (it stores them in the app's preferences).
+    private(set) var checksAutomatically = true
+    private(set) var installsAutomatically = false
 
     /// Only real, bundled builds with a feed URL update themselves (not debug/demo runs).
     var isAvailable: Bool { controller != nil }
@@ -24,6 +27,27 @@ final class Updater {
             let can = updater.canCheckForUpdates
             Task { @MainActor in self?.canCheckForUpdates = can }
         }
+        checksAutomatically = controller.updater.automaticallyChecksForUpdates
+        installsAutomatically = controller.updater.automaticallyDownloadsUpdates
+        // Besides the daily schedule, look once at every launch: an app opened after a few days
+        // off (or just reinstalled) hears about a new version right away. Silent when up to date.
+        if checksAutomatically {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+                self?.controller?.updater.checkForUpdatesInBackground()
+            }
+        }
+    }
+
+    /// Off: Voilà only looks for a new version when asked to.
+    func setChecksAutomatically(_ on: Bool) {
+        controller?.updater.automaticallyChecksForUpdates = on
+        checksAutomatically = on
+    }
+
+    /// On: a new version is downloaded quietly and installed when Voilà quits, without asking.
+    func setInstallsAutomatically(_ on: Bool) {
+        controller?.updater.automaticallyDownloadsUpdates = on
+        installsAutomatically = controller?.updater.automaticallyDownloadsUpdates ?? on
     }
 
     func checkForUpdates() {

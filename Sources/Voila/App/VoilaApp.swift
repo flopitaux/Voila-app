@@ -131,7 +131,10 @@ final class AppModel {
         controller.onVisibilityChange = { [weak self] visible in self?.isPanelVisible = visible }
         trafficLightsInset = controller.trafficLightsInset
         controller.autoHides = sidebarAutoHides
-        if dockEdge != nil { controller.setDock(dockEdge, animated: false) }
+        if dockEdge != nil {
+            controller.setDock(dockEdge, animated: false)
+            trafficLightsInset = controller.trafficLightsInset
+        }
         controller.show()
         #if DEBUG
         if isDemo {
@@ -143,6 +146,13 @@ final class AppModel {
             meetingCard.present(calendar.meetings.filter { ids.contains($0.id) }, activate: false)
             if ProcessInfo.processInfo.environment["VOILA_DEMO_MENUBAR"] == "1" {
                 DemoSnapshot.showMenuBarPanel(model: self)
+            }
+            // VOILA_DEMO_DOCK=right,off,left replays the Sidebar menu, one choice every 2 s.
+            let docks = (ProcessInfo.processInfo.environment["VOILA_DEMO_DOCK"] ?? "").split(separator: ",")
+            for (i, edge) in docks.enumerated() {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2 * Double(i + 1)) { [weak self] in
+                    self?.setDock(DockEdge(rawValue: String(edge)))
+                }
             }
             if let dir = ProcessInfo.processInfo.environment["VOILA_DEMO_SNAPSHOT"] {
                 DemoSnapshot.write(to: dir, model: self)
@@ -331,6 +341,15 @@ final class AppModel {
         dockEdge = edge
         UserDefaults.standard.set(edge?.rawValue, forKey: "panelDock")
         panel?.setDock(edge)
+        if let panel { trafficLightsInset = panel.trafficLightsInset }
+    }
+
+    /// The header's sidebar button: docks to whichever screen edge the panel is closer to,
+    /// or lets it float again.
+    func toggleSidebar() {
+        if dockEdge != nil { setDock(nil); return }
+        guard let window = panel?.panel, let screen = window.screen ?? NSScreen.main else { return setDock(.right) }
+        setDock(window.frame.midX < screen.frame.midX ? .left : .right)
     }
 
     func setSidebarAutoHides(_ hides: Bool) {
@@ -512,6 +531,11 @@ struct MenuBarSettingsItems: View {
         if model.updater.isAvailable {
             Button("Check for Updates…") { model.updater.checkForUpdates() }
                 .disabled(!model.updater.canCheckForUpdates)
+            Toggle("Check for Updates Automatically", isOn: Binding(get: { model.updater.checksAutomatically },
+                                                                    set: { model.updater.setChecksAutomatically($0) }))
+            Toggle("Install Updates Automatically", isOn: Binding(get: { model.updater.installsAutomatically },
+                                                                  set: { model.updater.setInstallsAutomatically($0) }))
+                .disabled(!model.updater.checksAutomatically)
         }
         Button("Quit Voilà") { NSApp.terminate(nil) }
             .keyboardShortcut("q")

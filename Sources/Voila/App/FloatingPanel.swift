@@ -93,7 +93,7 @@ final class PanelController {
         }
         NotificationCenter.default.addObserver(forName: NSWindow.didEndLiveResizeNotification, object: panel,
                                                queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.saveFrame() }
+            MainActor.assumeIsolated { self?.saveFrame(resized: true) }
         }
     }
 
@@ -106,8 +106,8 @@ final class PanelController {
     private var pointerLeftAt: Date?
     private var edgeWatch: Timer?
     private var screenObserver: NSObjectProtocol?
-    /// Space left around the docked panel, so it keeps its rounded, floating look.
-    private static let dockMargin: CGFloat = 6
+    /// The docked panel is flush with the screen edge, from the menu bar down to the Dock.
+    private static let dockMargin: CGFloat = 0
 
     /// Docks the panel to an edge of its screen at full height, or (nil) lets it float again
     /// where it was.
@@ -116,6 +116,7 @@ final class PanelController {
         if dock == nil { saveFrame() }   // remember the floating frame before leaving it
         dock = edge
         reveal()
+        setTitled(edge == nil)
         if edge == nil {
             panel.isMovable = true
             applyLimits(compact: false)
@@ -136,11 +137,28 @@ final class PanelController {
         updateEdgeWatch()
     }
 
+    /// A titled window always gets the system's rounded corners and traffic lights. The sidebar
+    /// is a plain square strip attached to the screen edge, so it drops the title bar while docked.
+    private func setTitled(_ titled: Bool) {
+        guard panel.styleMask.contains(.titled) != titled else { return }
+        if titled {
+            panel.styleMask.insert([.titled, .closable, .miniaturizable, .fullSizeContentView])
+            panel.titleVisibility = .hidden
+            panel.titlebarAppearsTransparent = true
+            panel.titlebarSeparatorStyle = .none
+            if panel.toolbar == nil { panel.toolbar = NSToolbar(identifier: "VoilaToolbar") }
+            panel.toolbarStyle = .unified
+        } else {
+            panel.styleMask.remove([.titled, .closable, .miniaturizable, .fullSizeContentView])
+        }
+        panel.contentView?.needsLayout = true
+    }
+
     /// The docked frame: the panel's width, the screen's usable height, against the edge.
     private func dockFrame() -> NSRect? {
         guard let dock, let visible = (panel.screen ?? NSScreen.main)?.visibleFrame else { return nil }
         let margin = Self.dockMargin
-        let width = min(max(panel.frame.width, 320), 640)
+        let width = min(max(Self.sidebarWidth, Self.sidebarMinWidth), 640)
         let x = dock == .left ? visible.minX + margin : visible.maxX - margin - width
         return NSRect(x: x, y: visible.minY + margin, width: width, height: visible.height - margin * 2)
     }
@@ -148,7 +166,7 @@ final class PanelController {
     private func applyDockFrame(animated: Bool) {
         guard let frame = dockFrame() else { return }
         // Width stays adjustable; the height is the screen's.
-        panel.minSize = NSSize(width: 320, height: frame.height)
+        panel.minSize = NSSize(width: Self.sidebarMinWidth, height: frame.height)
         panel.maxSize = NSSize(width: 640, height: frame.height)
         setFrame(frame, animated: animated)
     }
@@ -222,7 +240,8 @@ final class PanelController {
 
     /// Width taken by the traffic lights, so content can start right after them.
     var trafficLightsInset: CGFloat {
-        (panel.standardWindowButton(.zoomButton)?.frame.maxX ?? 64) + 12
+        guard panel.styleMask.contains(.titled) else { return 16 }   // sidebar: no window buttons
+        return (panel.standardWindowButton(.zoomButton)?.frame.maxX ?? 64) + 12
     }
 
     func show() {
@@ -260,18 +279,23 @@ final class PanelController {
         }
     }
 
+    /// The sidebar is narrower than the floating panel and remembers its own width.
+    private static let sidebarMinWidth: CGFloat = 240
+    private static var sidebarWidth: CGFloat {
+        let saved = UserDefaults.standard.double(forKey: "sidebarWidth")
+        return saved >= sidebarMinWidth ? saved : 280
+    }
+
     private static var savedExpandedSize: NSSize {
         UserDefaults.standard.string(forKey: "panelExpandedSize").map(NSSizeFromString)
             .flatMap { $0.width >= 320 && $0.height >= 360 ? $0 : nil } ?? expandedDefault
     }
 
-    private func saveFrame() {
+    private func saveFrame(resized: Bool = false) {
         if dock != nil {
-            // Docked: only the width is the user's; keep it for the floating panel too, and
-            // put the panel back against its edge after a resize.
-            var size = Self.savedExpandedSize
-            size.width = panel.frame.width
-            UserDefaults.standard.set(NSStringFromSize(size), forKey: "panelExpandedSize")
+            // Docked: only the width is the user's (the sidebar keeps its own, narrower than the
+            // floating panel); put the panel back against its edge after a resize.
+            if resized { UserDefaults.standard.set(Double(panel.frame.width), forKey: "sidebarWidth") }
             if !panel.inLiveResize, let frame = dockFrame(), frame != panel.frame { panel.setFrame(frame, display: true) }
             return
         }
