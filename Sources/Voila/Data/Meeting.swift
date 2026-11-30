@@ -96,6 +96,14 @@ struct Meeting: Identifiable, Hashable {
     /// False for a block on your own calendar with nobody else in it.
     var hasGuests: Bool { attendees.contains { !$0.isSelf } }
 
+    /// True when the user is a guest with a reply of their own to give (not a block of their own).
+    var canReply: Bool { hasGuests && attendees.contains(where: \.isSelf) }
+
+    mutating func setMyResponse(_ response: Response) {
+        myResponse = response
+        for index in attendees.indices where attendees[index].isSelf { attendees[index].response = response }
+    }
+
     func isOngoing(at date: Date) -> Bool { start <= date && date < end }
     func attendees(_ response: Response) -> [Attendee] { attendees.filter { $0.response == response } }
 

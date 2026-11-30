@@ -105,6 +105,10 @@ final class AppModel {
         }
         meetingCard.onJoin = { [weak self] meeting in self?.join(meeting) }
         meetingCard.directory = directory
+        meetingCard.replies = MeetingReplies(
+            isAllowed: { [weak self] in self.map { $0.isDemo || $0.auth.hasReplyAccess } ?? false },
+            send: { [weak self] meeting, response, note in await self?.reply(response, note: note, to: meeting) },
+            allowThenSend: { [weak self] meeting, response, note in self?.allowReplies(then: response, note: note, to: meeting) })
         // Starting a task means it's time to focus: collapse to the compact pill.
         store.onTaskStarted = { [weak self] in
             guard let self, !self.isCompact else { return }
@@ -292,6 +296,35 @@ final class AppModel {
     /// Opens the meeting card on request (a click in the Today view or the menu bar).
     func showMeeting(_ meeting: Meeting) {
         meetingCard.present([meeting], activate: true)
+    }
+
+    /// Answers an invitation from the meeting card; returns what went wrong, or nil.
+    func reply(_ response: Meeting.Response, note: String, to meeting: Meeting) async -> String? {
+        do {
+            try await calendar.reply(response, comment: note, to: meeting, offline: isDemo)
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    /// First reply: Google asks for the permission to change events, then the reply is sent.
+    func allowReplies(then response: Meeting.Response, note: String, to meeting: Meeting) {
+        Task {
+            do {
+                try await auth.signIn(withReplies: true)
+                didSignIn()
+                guard auth.hasReplyAccess else {
+                    store.errorMessage = "Voilà wasn't given the permission to reply to invitations."
+                    return
+                }
+                try await calendar.reply(response, comment: note, to: meeting)
+                await calendar.refresh()   // the sync started by the sign-in may have read the old reply
+            } catch is CancellationError {
+            } catch {
+                store.errorMessage = error.localizedDescription
+            }
+        }
     }
 
     /// Opens the meeting in its app or the browser. Joining means the task at hand stops.

@@ -95,10 +95,10 @@ struct MenuBarPanel: View {
 
     private func summary(now: Date) -> String {
         let calendar = model.calendar
-        if let current = calendar.current(at: now) {
+        if let current = calendar.current(at: now, withGuests: true) {
             return "\(max(1, Int((current.end.timeIntervalSince(now) / 60).rounded(.up)))) min left in meeting"
         }
-        if let next = calendar.next(after: now), Calendar.current.isDate(next.start, inSameDayAs: now) {
+        if let next = calendar.next(after: now, withGuests: true), Calendar.current.isDate(next.start, inSameDayAs: now) {
             return "Next in \(DurationFormat.short(max(60, next.start.timeIntervalSince(now))))"
         }
         return calendar.meetings(on: now).isEmpty ? "No meetings today" : "No more meetings today"

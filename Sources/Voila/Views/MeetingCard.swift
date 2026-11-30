@@ -36,6 +36,8 @@ final class MeetingCardController {
     var onJoin: ((Meeting) -> Void)?
     /// Colleagues' job titles, shown next to internal guests.
     var directory: DirectoryStore?
+    /// How the card answers invitations (nil: no reply buttons).
+    var replies: MeetingReplies?
 
     /// `activate`: the user asked for the card (give it keyboard focus) rather than it popping up.
     func present(_ meetings: [Meeting], activate: Bool) {
@@ -57,6 +59,7 @@ final class MeetingCardController {
         // The card is told how tall it may be, so a long guest list scrolls inside it
         // instead of running under the buttons.
         let hosting = FirstClickHostingView(rootView: card.environment(\.directory, directory)
+            .environment(\.meetingReplies, replies)
             .environment(\.cardHeightLimit, visible.height - 80))
         hosting.safeAreaRegions = []
         panel.contentView = hosting
@@ -112,7 +115,19 @@ final class MeetingCardController {
     }
 }
 
+/// What the card's Yes / Maybe / No buttons do.
+struct MeetingReplies {
+    /// Whether Google already lets Voilà change the user's reply.
+    var isAllowed: () -> Bool
+    /// Sends the reply with its note; returns what went wrong, or nil.
+    var send: (Meeting, Meeting.Response, String) async -> String?
+    /// Asks Google for the permission in the browser, then sends the reply.
+    var allowThenSend: (Meeting, Meeting.Response, String) -> Void
+}
+
 extension EnvironmentValues {
+    /// How the card answers invitations (nil: no reply buttons).
+    @Entry var meetingReplies: MeetingReplies? = nil
     /// Where the card finds colleagues' job titles (nil: names only).
     @Entry var directory: DirectoryStore? = nil
     /// The tallest the meeting card may be on its screen.
@@ -133,7 +148,7 @@ struct MeetingCardView: View {
         let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
         Group {
             if meetings.count == 1, let meeting = meetings.first {
-                MeetingDetail(meeting: meeting, stacked: false, onJoin: { onJoin(meeting) },
+                MeetingDetail(source: meeting, stacked: false, onJoin: { onJoin(meeting) },
                               onOpenCalendar: { onOpenCalendar(meeting) }, onClose: onClose)
                     .padding(44)
             } else {
@@ -145,7 +160,7 @@ struct MeetingCardView: View {
                     ScrollView(.horizontal) {
                         HStack(alignment: .top, spacing: 14) {
                             ForEach(meetings, id: \.occurrenceKey) { meeting in
-                                MeetingDetail(meeting: meeting, stacked: true, onJoin: { onJoin(meeting) },
+                                MeetingDetail(source: meeting, stacked: true, onJoin: { onJoin(meeting) },
                                               onOpenCalendar: { onOpenCalendar(meeting) }, onClose: onClose)
                                     .padding(24)
                                     .frame(width: Self.columnWidth)
@@ -179,7 +194,14 @@ struct MeetingCardView: View {
 /// Airy, with regular-size text: people on the left, topics on the right.
 /// `stacked`: one of several in the same card, so a single narrow column, and Close is shared below.
 private struct MeetingDetail: View {
-    var meeting: Meeting
+    /// The meeting as it was when the card opened.
+    var source: Meeting
+    /// The same, with the reply just given from this card.
+    private var meeting: Meeting {
+        var meeting = source
+        if let replied { meeting.setMyResponse(replied) }
+        return meeting
+    }
     var stacked: Bool
     var onJoin: () -> Void
     var onOpenCalendar: () -> Void
@@ -187,6 +209,15 @@ private struct MeetingDetail: View {
 
     @Environment(\.directory) private var directory
     @Environment(\.cardHeightLimit) private var cardHeightLimit
+    @Environment(\.meetingReplies) private var replies
+    @State private var replied: Meeting.Response?
+    /// The row is asking why you decline.
+    @State private var declining = false
+    @State private var reason = ""
+    /// A reply waiting for Google's permission to be asked.
+    @State private var pending: Meeting.Response?
+    @State private var replyError: String?
+    @FocusState private var reasonFocused: Bool
     /// Which text the right column shows when the meeting has both.
     @State private var showsPrep = ProcessInfo.processInfo.environment["VOILA_DEMO_PREP"] == "1"
 
@@ -210,7 +241,10 @@ private struct MeetingDetail: View {
             }
             .frame(minHeight: stacked ? 0 : 220, alignment: .top)
             if stacked { Spacer(minLength: 0) }   // Join buttons line up at the bottom
-            buttons
+            VStack(alignment: .leading, spacing: stacked ? 12 : 16) {
+                if replies != nil, source.canReply { replyRow }
+                buttons
+            }
         }
         .frame(width: stacked ? nil : (hasLongTopics ? 952 : hasTopics ? 792 : 552), alignment: .leading)
     }
@@ -509,6 +543,105 @@ private struct MeetingDetail: View {
         .foregroundStyle(.secondary)
     }
 
+    // MARK: Reply
+
+    /// "Going?  Yes  Maybe  No": your own reply, changed in one click. No first asks for a reason
+    /// (optional), sent to the organizer with the reply. One row whatever it shows, so the card
+    /// keeps its size.
+    private var replyRow: some View {
+        HStack(spacing: 8) {
+            if let pending {
+                Text("Google asks once to let Voilà reply for you.")
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                pill("Continue in Browser", symbol: "arrow.up.forward", tint: Theme.tint2, selected: true) {
+                    replies?.allowThenSend(source, pending, reason.trimmingCharacters(in: .whitespacesAndNewlines))
+                    onClose()
+                }
+                cancelReply
+            } else if declining {
+                TextField("Add a reason (optional)", text: $reason)
+                    .textFieldStyle(.plain)
+                    .focused($reasonFocused)
+                    .onSubmit { send(.declined) }
+                    .padding(.horizontal, 12)
+                    .frame(height: 30)
+                    .background(.primary.opacity(0.07), in: Capsule())
+                pill("Decline", symbol: "xmark", tint: Theme.overdue, selected: true) { send(.declined) }
+                cancelReply
+            } else {
+                Text(replyError ?? "Going?")
+                    .foregroundStyle(replyError == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(Theme.overdue))
+                    .lineLimit(1)
+                    .help(replyError ?? "Your reply to this invitation")
+                Spacer(minLength: 0)
+                pill("Yes", symbol: "checkmark", tint: Theme.done, selected: meeting.myResponse == .accepted) { send(.accepted) }
+                pill("Maybe", symbol: "questionmark", tint: Theme.tint, selected: meeting.myResponse == .tentative) { send(.tentative) }
+                pill("No", symbol: "xmark", tint: Theme.overdue, selected: meeting.myResponse == .declined) {
+                    replyError = nil
+                    declining = true
+                    reasonFocused = true
+                }
+            }
+        }
+        .font(.voila(13, .semibold))
+        .frame(height: 30)
+        .buttonStyle(.plain)
+        .pointerStyle(.link)
+    }
+
+    private func pill(_ title: String, symbol: String, tint: Color, selected: Bool,
+                      action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: symbol).font(.system(size: 10, weight: .bold))
+                Text(title)
+            }
+            .foregroundStyle(selected ? AnyShapeStyle(.white) : AnyShapeStyle(tint))
+            .padding(.horizontal, 13)
+            .frame(height: 30)
+            .background(selected ? AnyShapeStyle(tint) : AnyShapeStyle(tint.opacity(0.14)), in: Capsule())
+            .contentShape(Capsule())
+        }
+    }
+
+    private var cancelReply: some View {
+        Button {
+            declining = false
+            pending = nil
+        } label: {
+            Image(systemName: "arrow.uturn.backward")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(.secondary)
+                .frame(width: 30, height: 30)
+                .background(.primary.opacity(0.08), in: Circle())
+                .contentShape(Circle())
+        }
+        .help("Back")
+    }
+
+    private func send(_ response: Meeting.Response) {
+        guard let replies else { return }
+        let note = response == .declined ? reason.trimmingCharacters(in: .whitespacesAndNewlines) : ""
+        declining = false
+        replyError = nil
+        guard replies.isAllowed() else {
+            pending = response
+            return
+        }
+        let before = replied
+        replied = response
+        Task {
+            if let problem = await replies.send(source, response, note) {
+                replied = before
+                replyError = problem
+            } else {
+                reason = ""
+            }
+        }
+    }
+
     // MARK: Buttons
 
     /// Drawn by hand rather than with system button styles: those look disabled while the
@@ -532,7 +665,7 @@ private struct MeetingDetail: View {
                         .shadow(color: Theme.tint2.opacity(0.35), radius: 8, y: 3)
                         .contentShape(Capsule())
                 }
-                .keyboardShortcut(stacked ? nil : .defaultAction)   // Return joins only when there is no choice
+                .keyboardShortcut(stacked || declining ? nil : .defaultAction)   // Return joins only when there is no choice
                 .help("Opens \(link.url.host() ?? link.url.absoluteString)")
             } else if meeting.calendarURL != nil {
                 Button(action: onOpenCalendar) {

@@ -153,17 +153,21 @@ final class CalendarStore {
     /// even when shown in the list, never get a card or a countdown.
     private var attending: [Meeting] { meetings.filter { shows($0.myResponse) && !$0.isDeclined } }
 
-    func current(at date: Date) -> Meeting? {
-        attending.filter { $0.isOngoing(at: date) }.max { $0.start < $1.start }
+    /// `withGuests` leaves out blocks on your own calendar with nobody else invited (lunch, focus time).
+    func current(at date: Date, withGuests: Bool = false) -> Meeting? {
+        attending.filter { $0.isOngoing(at: date) && (!withGuests || $0.hasGuests) }.max { $0.start < $1.start }
     }
 
-    func next(after date: Date) -> Meeting? { attending.first { $0.start > date } }
+    func next(after date: Date, withGuests: Bool = false) -> Meeting? {
+        attending.first { $0.start > date && (!withGuests || $0.hasGuests) }
+    }
 
+    /// The menu bar countdown: only meetings with other people in them count.
     func status(at date: Date) -> MeetingStatus? {
-        if let current = current(at: date) {
+        if let current = current(at: date, withGuests: true) {
             return .ongoing(minutesLeft: max(1, Int((current.end.timeIntervalSince(date) / 60).rounded(.up))))
         }
-        if let next = next(after: date), next.start.timeIntervalSince(date) <= 3600 {
+        if let next = next(after: date, withGuests: true), next.start.timeIntervalSince(date) <= 3600 {
             return .upcoming(minutes: max(1, Int((next.start.timeIntervalSince(date) / 60).rounded(.up))))
         }
         return nil
@@ -198,6 +202,33 @@ final class CalendarStore {
         return attending.lazy.filter { $0.hasGuests && !self.announced.contains($0.occurrenceKey) }
             .map { $0.start.addingTimeInterval(-lead) }
             .first { $0 > date }
+    }
+
+    // MARK: - Replying
+
+    struct ReplyError: LocalizedError {
+        var errorDescription: String? { "You are not on this event's guest list, so there is nothing to reply to." }
+    }
+
+    /// Answers an invitation (Yes / Maybe / No, with an optional note for the organizer). The
+    /// list shows the new reply at once and goes back to the old one if Google refuses it.
+    func reply(_ response: Meeting.Response, comment: String, to meeting: Meeting, offline: Bool = false) async throws {
+        guard let me = meeting.attendees.first(where: \.isSelf), offline || me.email != nil else { throw ReplyError() }
+        func apply(_ response: Meeting.Response) {
+            guard let index = meetings.firstIndex(where: { $0.occurrenceKey == meeting.occurrenceKey }) else { return }
+            meetings[index].setMyResponse(response)
+        }
+        apply(response)
+        onChange?()
+        guard !offline else { return }
+        do {
+            try await api.respond(eventID: meeting.id, email: me.email ?? "", status: response.rawValue, comment: comment)
+        } catch {
+            apply(meeting.myResponse)
+            onChange?()
+            if let error = error as? CalendarError, error.isMissingScope { auth.setReplyAccess(false) }
+            throw error
+        }
     }
 
     // MARK: - Loading

@@ -35,6 +35,8 @@ final class GoogleAuth {
     /// Read-only access to the organization's directory, for colleagues' job titles in the meeting card.
     static let directoryScope = "https://www.googleapis.com/auth/directory.readonly"
     static let scope = "\(tasksScope) \(calendarScope) \(directoryScope)"
+    /// Changing events, asked for only when the user first replies to an invitation from Voilà.
+    static let replyScope = "https://www.googleapis.com/auth/calendar.events"
 
     private(set) var clientID: String
     private(set) var clientSecret: String
@@ -89,7 +91,8 @@ final class GoogleAuth {
         return (id, secret)
     }
 
-    func signIn() async throws {
+    /// `withReplies`: also ask for the permission to answer invitations (kept once granted).
+    func signIn(withReplies: Bool = false) async throws {
         guard hasCredentials else { throw AuthError.missingClientID }
         isSigningIn = true
         defer { isSigningIn = false }
@@ -116,7 +119,7 @@ final class GoogleAuth {
             .init(name: "client_id", value: clientID),
             .init(name: "redirect_uri", value: redirectURI),
             .init(name: "response_type", value: "code"),
-            .init(name: "scope", value: Self.scope),
+            .init(name: "scope", value: withReplies || hasReplyAccess ? "\(Self.scope) \(Self.replyScope)" : Self.scope),
             .init(name: "code_challenge", value: challenge),
             .init(name: "code_challenge_method", value: "S256"),
             .init(name: "access_type", value: "offline"),
@@ -144,7 +147,17 @@ final class GoogleAuth {
         expiry = Date().addingTimeInterval(TimeInterval(token.expires_in ?? 3600))
         setCalendarAccess(token.scope?.contains(Self.calendarScope) ?? false)
         setDirectoryAccess(token.scope?.contains(Self.directoryScope) ?? false)
+        // An exact match: the read-only scope's name starts with this one's.
+        setReplyAccess(token.scope?.split(separator: " ").contains { $0 == Self.replyScope } ?? false)
         isSignedIn = true
+    }
+
+    /// Whether Voilà may answer invitations (Yes / Maybe / No on the meeting card).
+    private(set) var hasReplyAccess = UserDefaults.standard.bool(forKey: "replyGranted")
+
+    func setReplyAccess(_ granted: Bool) {
+        hasReplyAccess = granted
+        UserDefaults.standard.set(granted, forKey: "replyGranted")
     }
 
     /// Whether colleagues' job titles can be looked up (not granted, unticked, or blocked by the
@@ -179,6 +192,7 @@ final class GoogleAuth {
         Keychain.set(nil, for: "refreshToken")
         setCalendarAccess(false)
         setDirectoryAccess(false)
+        setReplyAccess(false)
         isSignedIn = false
     }
 

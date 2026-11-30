@@ -34,7 +34,11 @@
         <li><code>https://www.googleapis.com/auth/calendar.events.readonly</code>: view the events on your Google Calendar (read-only).</li>
         <li><code>https://www.googleapis.com/auth/directory.readonly</code>: view your organization's directory (read-only), for accounts that belong to an organization.</li>
       </ul>
-      <p>With these permissions the app can read and change your task lists and tasks (titles, notes, due dates, completion status, order and subtasks), and read the events of your primary calendar (title, time, location, description, guests and their replies, video-meeting link and attachment names). From the directory it reads only the job title, department and profile picture of the colleagues invited to your meetings. It cannot create, change or delete calendar events or directory entries, and it cannot access your email, contacts, files or any other Google data.</p>
+      <p>The first time you answer an invitation from the meeting card (Yes, Maybe or No), Voilà asks for one more, optional permission:</p>
+      <ul>
+        <li><code>https://www.googleapis.com/auth/calendar.events</code>: view and edit the events on your Google Calendar. Voilà uses it only to set your own reply to an invitation, with the note you may type for the organizer.</li>
+      </ul>
+      <p>With these permissions the app can read and change your task lists and tasks (titles, notes, due dates, completion status, order and subtasks), and read the events of your primary calendar (title, time, location, description, guests and their replies, video-meeting link and attachment names). From the directory it reads only the job title, department and profile picture of the colleagues invited to your meetings. Unless you grant the optional permission above, it cannot change calendar events at all; with it, the only change it makes is your own reply. It never creates or deletes calendar events, never changes directory entries, and it cannot access your email, contacts, files or any other Google data.</p>
 
       <h2>2. How the data is used</h2>
       <p>Your Google Tasks and Calendar data is used only to provide the app's features you ask for:</p>

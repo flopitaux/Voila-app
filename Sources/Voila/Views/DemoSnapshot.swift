@@ -34,7 +34,9 @@ enum DemoSnapshot {
         save(TodayAgenda().frame(width: 380).padding(8), "today.png")
         save(TodayAgenda(dayOffset: 1).frame(width: 380).padding(8), "tomorrow.png")
         for meeting in model.calendar.meetings where meeting.hasGuests {
-            save(MeetingCardView(meetings: [meeting], onJoin: { _ in }, onOpenCalendar: { _ in }, onClose: {}),
+            save(MeetingCardView(meetings: [meeting], onJoin: { _ in }, onOpenCalendar: { _ in }, onClose: {})
+                    .environment(\.meetingReplies, MeetingReplies(isAllowed: { true }, send: { _, _, _ in nil },
+                                                                  allowThenSend: { _, _, _ in })),
                  "card-\(meeting.id).png")
         }
     }

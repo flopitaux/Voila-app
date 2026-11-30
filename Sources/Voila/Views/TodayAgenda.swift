@@ -47,8 +47,14 @@ struct TodayAgenda: View {
                 // the day is over), unless a meeting is on: its own row is highlighted instead.
                 let showsNow = showsToday && calendar.current(at: now) == nil
                 let nextIndex = shown.firstIndex { $0.start > now }
+                let gaps = freeTime(before: remaining)
                 ForEach(Array(shown.enumerated()), id: \.element.occurrenceKey) { index, meeting in
-                    if showsNow && index == nextIndex { NowLine(now: now, next: calendar.next(after: now)) }
+                    // The "now" line already says how long you are free until the next meeting.
+                    if showsNow && index == nextIndex {
+                        NowLine(now: now, next: calendar.next(after: now))
+                    } else if let gap = gaps[meeting.occurrenceKey] {
+                        FreeTimeRow(start: gap.start, duration: gap.duration)
+                    }
                     MeetingRow(meeting: meeting, now: now)
                 }
                 if showsNow && nextIndex == nil { NowLine(now: now, next: nil) }
@@ -62,6 +68,26 @@ struct TodayAgenda: View {
         .animation(.smooth(duration: 0.25), value: expanded)
         .onChange(of: dayOffset) { expanded = false }
     }
+
+    /// Gaps of a quarter of an hour or more between the meetings you are expected at, keyed by
+    /// the row each one sits above. Declined meetings don't fill a gap: the gap goes above them.
+    private func freeTime(before meetings: [Meeting]) -> [String: (start: Date, duration: TimeInterval)] {
+        var gaps: [String: (start: Date, duration: TimeInterval)] = [:]
+        var busyUntil: Date?
+        var declinedInGap: Meeting?
+        for meeting in meetings {
+            if meeting.isDeclined {
+                if declinedInGap == nil, let end = busyUntil, meeting.start >= end { declinedInGap = meeting }
+                continue
+            }
+            if let end = busyUntil, meeting.start.timeIntervalSince(end) >= Self.shortestGap {
+                gaps[(declinedInGap ?? meeting).occurrenceKey] = (end, meeting.start.timeIntervalSince(end))
+            }
+            if meeting.end >= busyUntil ?? meeting.end { busyUntil = meeting.end; declinedInGap = nil }
+        }
+        return gaps
+    }
+    private static let shortestGap: TimeInterval = 15 * 60
 
     /// What is on now, plus the next few to come.
     private func compact(_ meetings: [Meeting], now: Date) -> [Meeting] {
@@ -189,6 +215,37 @@ private struct NowLine: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 3)
+    }
+}
+
+/// "16:30 ┊ 1h 30m free": a slim marker for the open time between two meetings.
+private struct FreeTimeRow: View {
+    var start: Date
+    var duration: TimeInterval
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(start.formatted(date: .omitted, time: .shortened))
+                .font(.voila(10))
+                .monospacedDigit()
+                .foregroundStyle(.tertiary)
+                .frame(width: 58, alignment: .trailing)
+            Line().stroke(.tertiary, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, dash: [1, 4]))
+                .frame(width: 3, height: 14)
+            Text("\(DurationFormat.short(duration)) free")
+                .font(.voila(11))
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 1)
+        .help("Nothing on your calendar")
+    }
+
+    private struct Line: Shape {
+        func path(in rect: CGRect) -> Path {
+            Path { $0.move(to: CGPoint(x: rect.midX, y: rect.minY)); $0.addLine(to: CGPoint(x: rect.midX, y: rect.maxY)) }
+        }
     }
 }
 
