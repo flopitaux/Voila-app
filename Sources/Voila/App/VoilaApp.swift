@@ -81,12 +81,13 @@ final class AppModel {
     /// Next or ongoing meeting, for the menu bar (nil when nothing is within the hour).
     var meetingStatus: MeetingStatus? { showsCalendar ? calendar.status(at: clock) : nil }
 
-    /// "⏱ 42m" for the running task and "📅 12m" / "📹 23m left" for meetings, side by side.
+    /// "⏱ 42m" for the running task and "📅 12m" (or "📅 1h 12m") / "📹 23m left" for meetings, side by side.
     var menuBarParts: [MenuBarLabel.Part] {
         var parts: [MenuBarLabel.Part] = []
         if let minutes = runningMinutes { parts.append(.init(symbol: "timer", text: "\(minutes)m")) }
         switch meetingStatus {
-        case .upcoming(let minutes): parts.append(.init(symbol: "calendar", text: "\(minutes)m"))
+        case .upcoming(let minutes):
+            parts.append(.init(symbol: "calendar", text: DurationFormat.short(TimeInterval(minutes * 60))))
         case .ongoing(let left): parts.append(.init(symbol: "video.fill", text: "\(left)m left"))
         case nil: break
         }
@@ -469,7 +470,7 @@ struct VoilaApp: App {
         } label: {
             let parts = model.menuBarParts
             if parts.isEmpty {
-                Image(systemName: "checklist")
+                Image(nsImage: MenuBarLabel.mark)
             } else {
                 Image(nsImage: MenuBarLabel.image(parts))
             }
@@ -503,6 +504,39 @@ enum MenuBarLabel {
         var symbol: String
         var text: String
     }
+
+    /// The app icon's mark, for when there is nothing to count: a three-quarter progress ring
+    /// around a checkmark.
+    static let mark: NSImage = {
+        let side: CGFloat = 18
+        let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { _ in
+            let center = NSPoint(x: side / 2, y: side / 2), radius: CGFloat = 6.9
+            let track = NSBezierPath(ovalIn: NSRect(x: center.x - radius, y: center.y - radius,
+                                                    width: radius * 2, height: radius * 2))
+            track.lineWidth = 1.6
+            NSColor.black.withAlphaComponent(0.3).setStroke()
+            track.stroke()
+
+            NSColor.black.setStroke()
+            let arc = NSBezierPath()
+            arc.appendArc(withCenter: center, radius: radius, startAngle: 90, endAngle: 180, clockwise: true)
+            arc.lineWidth = 1.6
+            arc.lineCapStyle = .round
+            arc.stroke()
+
+            let check = NSBezierPath()
+            check.move(to: NSPoint(x: center.x - 3.1, y: center.y + 0.1))
+            check.line(to: NSPoint(x: center.x - 0.8, y: center.y - 2.3))
+            check.line(to: NSPoint(x: center.x + 3.3, y: center.y + 2.5))
+            check.lineWidth = 1.8
+            check.lineCapStyle = .round
+            check.lineJoinStyle = .round
+            check.stroke()
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }()
 
     static func image(_ parts: [Part]) -> NSImage {
         let font = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .medium)

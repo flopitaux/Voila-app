@@ -47,7 +47,7 @@ enum SecondTimeZone {
 enum MeetingStatus: Equatable {
     /// A meeting is on: minutes until it ends.
     case ongoing(minutesLeft: Int)
-    /// The next meeting starts within the hour: minutes until then.
+    /// Minutes until the next meeting later today.
     case upcoming(minutes: Int)
 }
 
@@ -167,7 +167,7 @@ final class CalendarStore {
         if let current = current(at: date, withGuests: true) {
             return .ongoing(minutesLeft: max(1, Int((current.end.timeIntervalSince(date) / 60).rounded(.up))))
         }
-        if let next = next(after: date, withGuests: true), next.start.timeIntervalSince(date) <= 3600 {
+        if let next = next(after: date, withGuests: true), Calendar.current.isDate(next.start, inSameDayAs: date) {
             return .upcoming(minutes: max(1, Int((next.start.timeIntervalSince(date) / 60).rounded(.up))))
         }
         return nil

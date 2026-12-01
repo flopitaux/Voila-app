@@ -255,7 +255,47 @@ struct MeetingLink: Hashable {
         return url
     }
 
-    func open() { NSWorkspace.shared.open(launchURL) }
+    /// A Meet link goes to the Google Meet web app when it is installed (from Chrome, Edge,
+    /// Brave…), so the call gets its own window and Dock icon; everything else opens as before.
+    func open() {
+        // The web app's own bundle ignores a URL handed to it and shows its start page, so the
+        // browser is asked to open the app at the link: a second instance passes the request
+        // to the one already running and exits (it is simply the launch when none is running).
+        guard service == .meet, let app = Self.meetWebApp().flatMap(Bundle.init(url:)),
+              let appID = app.object(forInfoDictionaryKey: "CrAppModeShortcutID") as? String,
+              let browserID = app.object(forInfoDictionaryKey: "CrBundleIdentifier") as? String,
+              let browser = NSWorkspace.shared.urlForApplication(withBundleIdentifier: browserID)
+        else {
+            NSWorkspace.shared.open(launchURL)
+            return
+        }
+        let url = url
+        let config = NSWorkspace.OpenConfiguration()
+        config.createsNewApplicationInstance = true
+        config.arguments = ["--app-id=\(appID)", "--app-launch-url-for-shortcuts-menu-item=\(url.absoluteString)"]
+        NSWorkspace.shared.openApplication(at: browser, configuration: config) { _, error in
+            if error != nil { DispatchQueue.main.async { NSWorkspace.shared.open(url) } }
+        }
+    }
+
+    /// The installed web app whose start page is on meet.google.com. Chromium browsers keep
+    /// these in `~/Applications/<Browser> Apps`, each with its start URL in its Info.plist;
+    /// looked up on every Join, so installing or removing the app needs no relaunch.
+    static func meetWebApp() -> URL? {
+        let fm = FileManager.default
+        let home = fm.homeDirectoryForCurrentUser.appending(path: "Applications")
+        func contents(_ dir: URL) -> [URL] {
+            (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+        }
+        let top = contents(home)
+        let apps = (top + top.filter { $0.pathExtension != "app" && $0.hasDirectoryPath }.flatMap(contents))
+            .filter { $0.pathExtension == "app" }
+        return apps.first { app in
+            guard let start = Bundle(url: app)?.object(forInfoDictionaryKey: "CrAppModeShortcutURL") as? String
+            else { return false }
+            return URL(string: start)?.host()?.lowercased() == "meet.google.com"
+        }
+    }
 
     /// https://acme.zoom.us/j/123?pwd=abc → zoommtg://acme.zoom.us/join?action=join&confno=123&pwd=abc
     private var zoomAppURL: URL? {
