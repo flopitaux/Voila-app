@@ -255,8 +255,9 @@ struct MeetingLink: Hashable {
         return url
     }
 
-    /// A Meet link goes to the Google Meet web app when it is installed (from Chrome, Edge,
-    /// Brave…), so the call gets its own window and Dock icon; everything else opens as before.
+    /// A Meet link goes to the Google Meet web app when it is installed from the default browser
+    /// (Chrome, Edge, Brave…), so the call gets its own window and Dock icon; everything else,
+    /// and Meet when another browser is the default, opens as before.
     func open() {
         // The web app's own bundle ignores a URL handed to it and shows its start page, so the
         // browser is asked to open the app at the link: a second instance passes the request
@@ -264,7 +265,10 @@ struct MeetingLink: Hashable {
         guard service == .meet, let app = Self.meetWebApp().flatMap(Bundle.init(url:)),
               let appID = app.object(forInfoDictionaryKey: "CrAppModeShortcutID") as? String,
               let browserID = app.object(forInfoDictionaryKey: "CrBundleIdentifier") as? String,
-              let browser = NSWorkspace.shared.urlForApplication(withBundleIdentifier: browserID)
+              let browser = NSWorkspace.shared.urlForApplication(withBundleIdentifier: browserID),
+              // Only when that browser is the default one: Join never picks a browser for you.
+              let preferred = NSWorkspace.shared.urlForApplication(toOpen: url),
+              Bundle(url: preferred)?.bundleIdentifier == browserID
         else {
             NSWorkspace.shared.open(launchURL)
             return
