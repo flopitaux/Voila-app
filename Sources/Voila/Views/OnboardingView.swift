@@ -44,10 +44,15 @@ struct OnboardingView: View {
                 }
 
                 if model.auth.isPreconfigured {
-                    Label("Voilà reads and updates your Google Tasks, and reads your calendar's events and your colleagues' directory profiles. Nothing else.", systemImage: "lock.fill")
+                    Label("Voilà reads and updates your Google Tasks, reads your calendar's events and sends your replies to invitations, and reads your colleagues' directory profiles. Nothing else.", systemImage: "lock.fill")
                         .font(.voila(11))
                         .foregroundStyle(.secondary)
                 }
+
+                Link("How Voilà uses your Google data: Privacy Policy",
+                     destination: URL(string: "https://flopitaux.github.io/Voila-app/privacy.html")!)
+                    .font(.voila(11))
+                    .foregroundStyle(Theme.tint)
 
                 if model.auth.isSigningIn {
                     HStack {

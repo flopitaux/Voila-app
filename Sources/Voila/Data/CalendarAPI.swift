@@ -57,7 +57,16 @@ struct CalendarError: LocalizedError {
         status == 403 && (message.localizedCaseInsensitiveContains("insufficient")
                           || message.localizedCaseInsensitiveContains("scope"))
     }
-    var errorDescription: String? { "Google Calendar error \(status): \(message)" }
+    /// Google is throttling or briefly unavailable: worth trying again after a pause.
+    var isTransient: Bool {
+        status == 429 || status == 500 || status == 503
+            || (status == 403 && (message.localizedCaseInsensitiveContains("rate limit")
+                                  || message.localizedCaseInsensitiveContains("quota")))
+    }
+    var errorDescription: String? {
+        isTransient ? "Google Calendar is busy right now. Try again in a moment."
+                    : "Google Calendar error \(status): \(message)"
+    }
 }
 
 /// Client for the Google Calendar REST API v3 (primary calendar only). It reads events; the one
@@ -100,7 +109,23 @@ final class CalendarAPI {
         _ = try await get("calendars/primary/events/\(eventID)", query: ["sendUpdates": "all"], patch: body)
     }
 
-    private func get(_ path: String, query: [String: String], patch: Data? = nil, retry: Bool = true) async throws -> Data {
+    /// Pauses before each new try when Google throttles a request ("Rate Limit Exceeded"), as
+    /// Google asks: about 1, 2 and 4 seconds, with some jitter.
+    private static let backoff: [Double] = [1, 2, 4]
+
+    private func get(_ path: String, query: [String: String], patch: Data? = nil) async throws -> Data {
+        var attempt = 0
+        while true {
+            do {
+                return try await send(path, query: query, patch: patch)
+            } catch let error as CalendarError where error.isTransient && attempt < Self.backoff.count {
+                try await Task.sleep(for: .seconds(Self.backoff[attempt] + Double.random(in: 0...0.5)))
+                attempt += 1
+            }
+        }
+    }
+
+    private func send(_ path: String, query: [String: String], patch: Data? = nil, retry: Bool = true) async throws -> Data {
         var comps = URLComponents(url: base.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
         comps.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) }
         // "+" in a time zone offset must not be read as a space.
@@ -115,7 +140,7 @@ final class CalendarAPI {
                          forHTTPHeaderField: "Authorization")
         let (data, response) = try await URLSession.shared.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        if status == 401 && retry { return try await get(path, query: query, patch: patch, retry: false) }
+        if status == 401 && retry { return try await send(path, query: query, patch: patch, retry: false) }
         guard (200..<300).contains(status) else {
             let message = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])
                 .flatMap { ($0["error"] as? [String: Any])?["message"] as? String }

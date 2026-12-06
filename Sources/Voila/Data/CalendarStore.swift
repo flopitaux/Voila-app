@@ -250,6 +250,8 @@ final class CalendarStore {
             if error is CancellationError || (error as? URLError)?.code == .cancelled { return }
             // Offline blips keep the last known day on screen.
             if error is URLError, hasLoaded { return }
+            // So does Google throttling a background refresh; the next one will go through.
+            if let error = error as? CalendarError, error.isTransient, hasLoaded { return }
             errorMessage = error.localizedDescription
         }
     }

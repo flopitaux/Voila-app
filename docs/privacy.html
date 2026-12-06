@@ -19,32 +19,29 @@
 
     <article class="doc">
       <h1>Privacy Policy</h1>
-      <p class="updated">Effective November 26, 2026</p>
+      <p class="updated">Effective December 5, 2026</p>
 
       <p>Voilà (“the app”) is a macOS application, published by Francois Lopitaux (“we”), that displays and manages your Google Tasks. This policy explains what data the app accesses, how it is used and stored, and the choices you have.</p>
 
       <div class="callout">
-        <strong>In short:</strong> Voilà runs on your Mac and talks only to Google. There is no Voilà server. We never receive, collect, sell or share your data, and there are no ads, analytics or trackers.
+        <strong>In short:</strong> Voilà runs on your Mac and sends your Google data only to Google. There is no Voilà server. We never receive, collect, sell or share your data, and there are no ads, analytics or trackers.
       </div>
 
       <h2>1. Data the app accesses</h2>
       <p>When you choose “Connect Google Account”, Voilà asks Google for three permissions (OAuth scopes):</p>
       <ul>
         <li><code>https://www.googleapis.com/auth/tasks</code>: view and manage your Google Tasks.</li>
-        <li><code>https://www.googleapis.com/auth/calendar.events.readonly</code>: view the events on your Google Calendar (read-only).</li>
+        <li><code>https://www.googleapis.com/auth/calendar.events.owned</code>: view and edit the events on the Google calendars you own. Voilà reads the events of your primary calendar, and the only change it makes is your own reply to an invitation (Yes, Maybe or No), with the note you may type for the organizer.</li>
         <li><code>https://www.googleapis.com/auth/directory.readonly</code>: view your organization's directory (read-only), for accounts that belong to an organization.</li>
       </ul>
-      <p>The first time you answer an invitation from the meeting card (Yes, Maybe or No), Voilà asks for one more, optional permission:</p>
-      <ul>
-        <li><code>https://www.googleapis.com/auth/calendar.events</code>: view and edit the events on your Google Calendar. Voilà uses it only to set your own reply to an invitation, with the note you may type for the organizer.</li>
-      </ul>
-      <p>With these permissions the app can read and change your task lists and tasks (titles, notes, due dates, completion status, order and subtasks), and read the events of your primary calendar (title, time, location, description, guests and their replies, video-meeting link and attachment names). From the directory it reads only the job title, department and profile picture of the colleagues invited to your meetings. Unless you grant the optional permission above, it cannot change calendar events at all; with it, the only change it makes is your own reply. It never creates or deletes calendar events, never changes directory entries, and it cannot access your email, contacts, files or any other Google data.</p>
+      <p>With these permissions the app can read and change your task lists and tasks (titles, notes, due dates, completion status, order and subtasks), and read the events of your primary calendar (title, time, location, description, guests and their replies, video-meeting link and attachment names). From the directory it reads only the job title, department and profile picture of the colleagues invited to your meetings. The only change it makes to a calendar event is your own reply, when you answer an invitation from the meeting card. It never creates or deletes calendar events, never changes directory entries, and it cannot access your email, contacts, files or any other Google data.</p>
 
       <h2>2. How the data is used</h2>
       <p>Your Google Tasks and Calendar data is used only to provide the app's features you ask for:</p>
       <ul>
         <li>showing your tasks and lists in the app;</li>
         <li>showing today's meetings, the time until the next one, and a card with its guests, topics and a Join button when a meeting starts;</li>
+        <li>sending your reply (Yes, Maybe or No) to an invitation when you answer it from that card;</li>
         <li>showing, in that card, the picture, job title and department of the colleagues invited to the meeting;</li>
         <li>creating, renaming, completing, reopening, reordering, rescheduling and deleting tasks;</li>
         <li>saving your time tracking (time spent, estimate, running timer) and whether the task is in Now as a short line in the task's notes, for example <code>⏱ 42m / 1h · now</code>, so it syncs to your other devices through Google Tasks.</li>
@@ -58,10 +55,14 @@
         <li><strong>Sign-in token:</strong> the OAuth refresh token is stored in the macOS Keychain on your Mac, restricted to that device.</li>
         <li><strong>Preferences</strong> (window position and size, the selected list, the last focused task and its title, display settings) are stored locally in the app's macOS preferences.</li>
       </ul>
-      <p>All communication goes directly from your Mac to Google's servers over encrypted HTTPS. The sign-in uses Google's recommended method for desktop apps (OAuth 2.0 with PKCE).</p>
+      <p>Your Google data travels directly between your Mac and Google's servers over encrypted HTTPS. The sign-in uses Google's recommended method for desktop apps (OAuth 2.0 with PKCE).</p>
 
       <h2>4. Sharing and transfer</h2>
-      <p>We do not sell, rent, transfer or share your data with anyone. The only party the app communicates with is Google, to provide the features above.</p>
+      <p>We do not sell, rent, transfer or share your data with anyone. The app sends your Google data only to Google, to provide the features above. Two things leave your Mac for another destination, and only as described here:</p>
+      <ul>
+        <li><strong>Links you choose to open.</strong> In the meeting card, the LinkedIn button next to an outside guest opens a LinkedIn people search in your browser with that guest's name and company name (taken from their email domain), and the Join button opens the meeting's link in its app or in your browser. This happens only when you click the button; LinkedIn or the meeting provider then handles the request under its own privacy policy.</li>
+        <li><strong>Update checks.</strong> Voilà checks for new versions by downloading a public file from its website (hosted by GitHub Pages) and downloads updates from GitHub. These requests contain no Google data and nothing about your tasks, calendar or account; like any web request, they reveal your IP address to GitHub. You can turn off automatic checks in the ⋯ menu.</li>
+      </ul>
 
       <h2>5. Google API Services User Data Policy</h2>
       <p>Voilà's use and transfer to any other app of information received from Google APIs will adhere to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>

@@ -30,13 +30,19 @@ enum AuthError: LocalizedError {
 @Observable
 final class GoogleAuth {
     static let tasksScope = "https://www.googleapis.com/auth/tasks"
-    /// Read-only access to events, for the Today view and the meeting card.
-    static let calendarScope = "https://www.googleapis.com/auth/calendar.events.readonly"
+    /// The events of the calendars the user owns (Voilà uses the primary one): reading them for
+    /// the Today view and the meeting card, and setting the user's own reply to an invitation.
+    static let calendarScope = "https://www.googleapis.com/auth/calendar.events.owned"
     /// Read-only access to the organization's directory, for colleagues' job titles in the meeting card.
     static let directoryScope = "https://www.googleapis.com/auth/directory.readonly"
     static let scope = "\(tasksScope) \(calendarScope) \(directoryScope)"
-    /// Changing events, asked for only when the user first replies to an invitation from Voilà.
-    static let replyScope = "https://www.googleapis.com/auth/calendar.events"
+    /// What Voilà asked for before; accounts that granted these keep working. The read-only
+    /// ones show meetings but can't reply until the user connects again.
+    private static let legacyReplyScope = "https://www.googleapis.com/auth/calendar.events"
+    private static let readOnlyCalendarScopes = [
+        "https://www.googleapis.com/auth/calendar.events.owned.readonly",
+        "https://www.googleapis.com/auth/calendar.events.readonly",
+    ]
 
     private(set) var clientID: String
     private(set) var clientSecret: String
@@ -91,8 +97,8 @@ final class GoogleAuth {
         return (id, secret)
     }
 
-    /// `withReplies`: also ask for the permission to answer invitations (kept once granted).
-    func signIn(withReplies: Bool = false) async throws {
+    /// Asks for every permission Voilà uses, once.
+    func signIn() async throws {
         guard hasCredentials else { throw AuthError.missingClientID }
         isSigningIn = true
         defer { isSigningIn = false }
@@ -119,7 +125,7 @@ final class GoogleAuth {
             .init(name: "client_id", value: clientID),
             .init(name: "redirect_uri", value: redirectURI),
             .init(name: "response_type", value: "code"),
-            .init(name: "scope", value: withReplies || hasReplyAccess ? "\(Self.scope) \(Self.replyScope)" : Self.scope),
+            .init(name: "scope", value: Self.scope),
             .init(name: "code_challenge", value: challenge),
             .init(name: "code_challenge_method", value: "S256"),
             .init(name: "access_type", value: "offline"),
@@ -145,10 +151,11 @@ final class GoogleAuth {
         Keychain.set(refresh, for: "refreshToken")
         accessToken = token.access_token
         expiry = Date().addingTimeInterval(TimeInterval(token.expires_in ?? 3600))
-        setCalendarAccess(token.scope?.contains(Self.calendarScope) ?? false)
+        let granted = Set(token.scope?.split(separator: " ").map(String.init) ?? [])
+        let canReply = granted.contains(Self.calendarScope) || granted.contains(Self.legacyReplyScope)
+        setCalendarAccess(canReply || Self.readOnlyCalendarScopes.contains(where: granted.contains))
         setDirectoryAccess(token.scope?.contains(Self.directoryScope) ?? false)
-        // An exact match: the read-only scope's name starts with this one's.
-        setReplyAccess(token.scope?.split(separator: " ").contains { $0 == Self.replyScope } ?? false)
+        setReplyAccess(canReply)
         isSignedIn = true
     }
 

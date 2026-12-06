@@ -309,11 +309,12 @@ final class AppModel {
         }
     }
 
-    /// First reply: Google asks for the permission to change events, then the reply is sent.
+    /// For accounts connected when Voilà only read the calendar: Google asks for the permission
+    /// to change events, then the reply is sent.
     func allowReplies(then response: Meeting.Response, note: String, to meeting: Meeting) {
         Task {
             do {
-                try await auth.signIn(withReplies: true)
+                try await auth.signIn()
                 didSignIn()
                 guard auth.hasReplyAccess else {
                     store.errorMessage = "Voilà wasn't given the permission to reply to invitations."
