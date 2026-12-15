@@ -14,8 +14,8 @@ Voilà asks for three scopes. None is on Google's restricted list (Gmail, Drive,
 | Terms of service | Ready: `docs/terms.html` |
 | In-app privacy notice | Ready: onboarding states what is accessed and links to the policy |
 | Revoke on sign-out | Ready: `GoogleAuth.signOut()` calls Google's revoke endpoint |
-| **Domain ownership in Search Console** | **To do: github.io was refused, moving to `voila-app.dev`, see 2** |
-| **Console branding** | Filled, verification refused on domain ownership; update the URLs after 2, see 3 |
+| Domain ownership in Search Console | Done on 2026-12-15: `voila-app.dev` is a verified Domain property of the Voilà account (DNS TXT record), see 2 |
+| Console branding | Done: verified and published on 2026-12-15 with the `voila-app.dev` URLs |
 | **Console Data Access page** | Scopes added; justification and video to enter once branding passes |
 | **Scope justifications** | Drafted, see 4 |
 | **Demo video** | **To record, script in 5** |
@@ -28,10 +28,13 @@ Google's branding check refused `https://flopitaux.github.io/Voila-app/` ("not r
 
 The site therefore moves to **`https://voila-app.dev/`** (registered at Cloudflare on 2026-12-15). It is still hosted on GitHub Pages from `docs/`; `docs/CNAME` sets the domain.
 
-1. Cloudflare DNS, all records "DNS only" (grey cloud): four A records for `@` to `185.199.108.153`, `185.199.109.153`, `185.199.110.153`, `185.199.111.153`, and a CNAME `www` to `flopitaux.github.io`.
-2. Push `docs/CNAME`, then tick "Enforce HTTPS" in the repository's Pages settings once the certificate is issued. `.dev` only works over HTTPS.
-3. Search Console: add `voila-app.dev` as a Domain property with the Voilà account and verify it with the TXT record it gives.
-4. Wait 24 hours, then update the Console branding (section 3) and verify again.
+Done on 2026-12-15:
+
+- Cloudflare DNS, all records "DNS only" (grey cloud): four A records for `@` to `185.199.108.153`, `185.199.109.153`, `185.199.110.153`, `185.199.111.153`, and a CNAME `www` to `flopitaux.github.io`.
+- `docs/CNAME` pushed, custom domain set in the repository's Pages settings, "Enforce HTTPS" on. `.dev` only works over HTTPS.
+- Search Console: `voila-app.dev` added as a Domain property with the Voilà account and verified with a TXT record. Do not remove that record.
+
+With the new domain, the Console branding passed verification the same day.
 
 GitHub redirects the old `flopitaux.github.io/Voila-app/` addresses to the new domain, so installed copies still find the appcast. The appcast URL in `Resources/Info.plist` and the privacy link in `OnboardingView.swift` point at the new domain from the next release.
 
