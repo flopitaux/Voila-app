@@ -29,7 +29,7 @@
 	<key>SUEnableAutomaticChecks</key>
 	<true/>
 	<key>SUFeedURL</key>
-	<string>https://flopitaux.github.io/Voila-app/appcast.xml</string>
+	<string>https://voila-app.dev/appcast.xml</string>
 	<key>SUPublicEDKey</key>
 	<string>Oo9VMNMi4Ih4XDOWrGWmgQbTSg29X+UBBDSVWg6CfBs=</string>
 	<key>SUScheduledCheckInterval</key>

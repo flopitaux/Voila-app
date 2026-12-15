@@ -50,7 +50,7 @@ struct OnboardingView: View {
                 }
 
                 Link("How Voilà uses your Google data: Privacy Policy",
-                     destination: URL(string: "https://flopitaux.github.io/Voila-app/privacy.html")!)
+                     destination: URL(string: "https://voila-app.dev/privacy.html")!)
                     .font(.voila(11))
                     .foregroundStyle(Theme.tint)
 

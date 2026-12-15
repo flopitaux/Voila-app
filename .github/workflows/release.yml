@@ -13,7 +13,7 @@
 #   SPARKLE_PRIVATE_KEY            Sparkle EdDSA private key (from `generate_keys -x`), signs updates
 #
 # Each release also adds an entry to docs/appcast.xml on main (the Sparkle auto-update feed served
-# at https://flopitaux.github.io/Voila-app/appcast.xml). Bump CFBundleVersion for every release.
+# at https://voila-app.dev/appcast.xml). Bump CFBundleVersion for every release.
 name: Release
 
 on:
@@ -165,7 +165,7 @@ jobs:
           git add docs/appcast.xml
           git commit -m "Appcast: Voilà $VERSION (build $BUILD)"
           git push origin main
-          echo "Appcast updated: https://flopitaux.github.io/Voila-app/appcast.xml" >> "$GITHUB_STEP_SUMMARY"
+          echo "Appcast updated: https://voila-app.dev/appcast.xml" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Keep the DMG as a workflow artifact
         uses: actions/upload-artifact@v4
