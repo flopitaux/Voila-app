@@ -409,7 +409,13 @@ extension Meeting {
         let alsoInternal = Self.internalDomains
         let mine = attendees.first(where: \.isSelf)?.domain
             ?? (event.organizer?.isSelf == true ? Self.domain(of: event.organizer?.email) : nil)
-        let others = attendees.filter { !$0.isSelf }.compactMap(\.domain)
+        // The organizer counts too: a meeting set on an outside calendar (an analyst firm's
+        // booking address, a customer's shared calendar) is external even when every guest
+        // listed is a colleague. Google's own calendar addresses (a secondary or resource
+        // calendar) say nothing about who that is.
+        let host = event.organizer?.isSelf == true ? nil
+            : Self.domain(of: event.organizer?.email).flatMap { $0.hasSuffix("calendar.google.com") ? nil : $0 }
+        let others = attendees.filter { !$0.isSelf }.compactMap(\.domain) + (host.map { [$0] } ?? [])
         if let mine, !Self.personalDomains.contains(mine), !others.isEmpty {
             var seen = Set<String>()
             func isOutside(_ domain: String) -> Bool {

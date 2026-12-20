@@ -94,16 +94,85 @@ final class DirectoryStore {
                 text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).lowercased()
             }
             let domain = email.split(separator: "@").last.map(String.init) ?? ""
-            let same = Set(org.values.filter { person in
+            // Same domain, or listed by Google without an address.
+            let named = Set(org.values.filter { person in
                 let name = fold(person.name).split(separator: " ")
-                return name.count >= 2 && name.first.map(String.init) == first && name.last.map(String.init) == last
-                    && person.email.hasSuffix("@" + domain)
+                return name.count >= 2 && name.last.map(String.init) == last
+                    && (person.email.isEmpty || person.email.hasSuffix("@" + domain))
             })
-            if same.count == 1 { match = same.first }
+            func firstName(_ person: Profile) -> String { fold(person.name).split(separator: " ").first.map(String.init) ?? "" }
+            let same = named.filter { firstName($0) == first }
+            if same.count == 1 {
+                match = same.first
+            } else if same.isEmpty {
+                // "elizabeth.johnston@" listed as Liz Johnston: the one person of that last name
+                // whose first name is a usual short form of it (or the reverse).
+                let close = named.filter { Self.isSameFirstName(firstName($0), first) }
+                if close.count == 1 { match = close.first }
+            }
         }
         aliases[email] = .some(match)
         return match
     }
+    /// First names used for one another. Each line is one name and its short forms.
+    private static let firstNames: [Set<String>] = [
+        ["elizabeth", "liz", "beth", "eliza", "lisa", "betsy", "liza", "elisabeth"], ["michael", "mike", "mick"],
+        ["william", "will", "bill", "billy", "liam"], ["robert", "rob", "bob", "bobby", "robbie"],
+        ["richard", "rich", "rick", "dick", "ricky"], ["james", "jim", "jimmy", "jamie"], ["john", "jon", "johnny", "jack"],
+        ["jonathan", "jon", "jonny", "jonathon"], ["joseph", "joe", "joey"], ["thomas", "tom", "tommy"],
+        ["christopher", "chris", "kris"], ["christine", "christina", "chris", "tina", "chrissy", "kristina"],
+        ["daniel", "dan", "danny"], ["david", "dave", "davy"], ["matthew", "matt", "mat"], ["andrew", "andy", "drew"],
+        ["anthony", "tony", "ant"], ["nicholas", "nick", "nico", "nicolas"], ["alexander", "alex", "sasha", "xander"],
+        ["alexandra", "alex", "sandra", "sasha", "alexa"], ["benjamin", "ben", "benji"], ["samuel", "sam", "sammy"],
+        ["samantha", "sam", "sammy"], ["joshua", "josh"], ["jennifer", "jen", "jenny", "jenn"], ["jessica", "jess", "jessie"],
+        ["katherine", "catherine", "kathryn", "kate", "katie", "kathy", "cathy", "kat", "cate"], ["margaret", "maggie", "meg", "peggy", "marge"],
+        ["patricia", "pat", "patty", "tricia", "trish"], ["patrick", "pat", "paddy"], ["rebecca", "becky", "becca"],
+        ["stephen", "steven", "steve", "stephan"], ["stephanie", "steph", "stefanie"], ["timothy", "tim", "timmy"],
+        ["edward", "ed", "eddie", "ted", "ned"], ["theodore", "ted", "theo", "teddy"], ["charles", "charlie", "chuck", "chas"],
+        ["gregory", "greg", "gregg"], ["jeffrey", "jeff", "geoff", "geoffrey"], ["kenneth", "ken", "kenny"],
+        ["lawrence", "laurence", "larry", "laurie"], ["peter", "pete"], ["philip", "phillip", "phil"], ["raymond", "ray"],
+        ["ronald", "ron", "ronnie"], ["donald", "don", "donnie"], ["douglas", "doug"], ["frederick", "fred", "freddie"],
+        ["gerald", "gerry", "jerry"], ["jacob", "jake"], ["zachary", "zach", "zack", "zac"], ["nathaniel", "nathan", "nate", "nat"],
+        ["victoria", "vicky", "vicki", "tori"], ["susan", "sue", "susie", "suzanne"], ["deborah", "debra", "deb", "debbie"],
+        ["abigail", "abby", "abbie"], ["amanda", "mandy"], ["cynthia", "cindy"], ["pamela", "pam"], ["kimberly", "kim"],
+        ["natalie", "nat", "nathalie"], ["veronica", "ronnie", "vero"], ["vincent", "vince", "vinny"], ["walter", "walt", "wally"],
+        ["dominic", "dom", "dominique"], ["maximilian", "max", "maxime"], ["frances", "francesca", "fran", "frankie"],
+        ["francis", "francois", "frank", "frankie"], ["henry", "harry", "hank"], ["harold", "harry", "hal"],
+        ["leonard", "leo", "len", "lenny"], ["martin", "marty"], ["oliver", "ollie", "olivier"], ["sebastian", "seb", "sebastien"],
+        ["frederic", "fred"], ["guillaume", "guy", "will"], ["jean-baptiste", "jb"], ["jean-pierre", "jp"], ["jean-philippe", "jp"],
+        ["venkatesh", "venkat", "venky"], ["subramanian", "subbu", "mani"], ["krishnan", "krish", "krishna"],
+        ["lakshmi", "laxmi"], ["mohammed", "mohammad", "muhammad", "mohamed", "mo"], ["abhishek", "abhi"], ["aditya", "adi"],
+        ["siddharth", "sid", "siddhartha"], ["vikram", "vik", "vicky"], ["prashant", "prashanth"], ["srinivas", "srini", "srinivasan"],
+    ]
+    private static let shortForms: [String: [Int]] = {
+        var index: [String: [Int]] = [:]
+        for (line, names) in firstNames.enumerated() { for name in names { index[name, default: []].append(line) } }
+        return index
+    }()
+
+    /// Liz and Elizabeth, Mike and Michael: one of the usual short forms of the other, or the
+    /// first letters of it ("Abhi" for "Abhishek", four letters at least).
+    static func isSameFirstName(_ one: String, _ other: String) -> Bool {
+        if one == other { return true }
+        if let lines = shortForms[one], let others = shortForms[other], !Set(lines).isDisjoint(with: others) { return true }
+        let (short, long) = one.count <= other.count ? (one, other) : (other, one)
+        return short.count >= 4 && long.hasPrefix(short)
+    }
+
+    /// An address that is a list, a room or a shared mailbox rather than a person: one word
+    /// before the @ and no person's name on the invitation ("tsp.inquiry", "pm-team", "all").
+    static func isNotAPerson(_ email: String, listedName: String?) -> Bool {
+        let local = String(email.split(separator: "@").first ?? "")
+        let words = ["team", "all", "group", "list", "room", "noreply", "no-reply", "info", "support", "sales", "admin",
+                     "inquiry", "help", "hello", "office", "staff", "leads", "leadership", "eng", "product", "hr", "it",
+                     "calendar", "events", "notifications", "bookings", "recruiting", "pm", "marketing", "finance", "legal"]
+        let parts = local.lowercased().split(whereSeparator: { ".-_+".contains($0) }).map(String.init)
+        if parts.contains(where: words.contains) { return true }
+        // No separator, and the invitation gives no first and last name for it.
+        let name = listedName?.trimmingCharacters(in: .whitespaces) ?? ""
+        return parts.count == 1 && (name.isEmpty || name.contains("@") || !name.contains(" "))
+    }
+
     @ObservationIgnored private var aliases: [String: Profile?] = [:]
     @ObservationIgnored private var aliasesFor = 0
 
@@ -112,7 +181,7 @@ final class DirectoryStore {
         var chain: [Profile] = []
         var seen: Set<String> = [profile.email]
         var next = profile.manager
-        while let email = next, let manager = resolve(email), seen.insert(manager.email).inserted, chain.count < 12 {
+        while let email = next, let manager = resolve(email), seen.insert(manager.email.isEmpty ? manager.name : manager.email).inserted, chain.count < 12 {
             chain.insert(manager, at: 0)
             next = manager.manager
         }
@@ -291,6 +360,12 @@ final class DirectoryStore {
 
         for email in emails.prefix(60) {
             do {
+                // A list, a room or a shared mailbox has no profile: don't ask, and don't ask again.
+                if Self.isNotAPerson(email, listedName: names[email]) {
+                    misses[email] = "notPerson|\(Int(Date().timeIntervalSince1970))"
+                    titles[email] = ""
+                    continue
+                }
                 // Listed by Google without an address: known by their name.
                 if let name = names[email], let known = org[Self.nameKey(name)] {
                     if let photo = known.photo { photos[email] = photo }
