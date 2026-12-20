@@ -2,6 +2,7 @@ import AppKit
 import Observation
 import ServiceManagement
 import SwiftUI
+import UserNotifications
 
 /// Light/dark appearance: follow the Mac setting, or force one.
 enum AppearanceMode: String, CaseIterable, Identifiable {
@@ -34,6 +35,11 @@ final class AppModel {
     static let shared = AppModel()
 
     let auth = GoogleAuth()
+    #if DEBUG
+    private var demoWindows: [NSWindow] = []
+    #endif
+    /// The other Google account whose calendar is copied as blocks (Settings ▸ Sync): read-only.
+    let syncAuth = GoogleAuth(account: "sync", scope: GoogleAuth.syncSourceScope)
     let updater = Updater()
     let store: TaskStore
     let calendar: CalendarStore
@@ -65,6 +71,9 @@ final class AppModel {
     @ObservationIgnored private var clockTimer: Timer?
     @ObservationIgnored private let meetingCard = MeetingCardController()
     @ObservationIgnored private var meetingAlarm: Task<Void, Never>?
+    @ObservationIgnored private var settingsWindow: NSWindow?
+    @ObservationIgnored private var insightsWindow: NSWindow?
+    @ObservationIgnored private var tasksWindow: NSWindow?
 
     /// Ticks every 15 s so the menu bar can show the running task's minutes.
     private(set) var clock = Date()
@@ -76,6 +85,17 @@ final class AppModel {
     }
 
     /// Whether meetings are available (calendar permission granted, or demo data).
+    /// Settings ▸ General: the panel leaves the tasks out and shows only the calendar.
+    private(set) var hidesTasks = UserDefaults.standard.bool(forKey: "hidesTasks")
+
+    func setHidesTasks(_ hides: Bool) {
+        hidesTasks = hides
+        UserDefaults.standard.set(hides, forKey: "hidesTasks")
+    }
+
+    /// The panel shows the calendar alone (needs calendar access, or there would be nothing left).
+    var isCalendarOnly: Bool { hidesTasks && showsCalendar }
+
     var showsCalendar: Bool { (auth.isSignedIn && auth.hasCalendarAccess) || isDemo }
 
     /// Next or ongoing meeting, for the menu bar (nil when nothing is within the hour).
@@ -96,7 +116,7 @@ final class AppModel {
 
     private init() {
         store = TaskStore(auth: auth)
-        calendar = CalendarStore(auth: auth)
+        calendar = CalendarStore(auth: auth, syncAuth: syncAuth)
         directory = DirectoryStore(auth: auth)
         calendar.onChange = { [weak self] in
             guard let self else { return }
@@ -106,6 +126,11 @@ final class AppModel {
         }
         meetingCard.onJoin = { [weak self] meeting in self?.join(meeting) }
         meetingCard.directory = directory
+        // Previous and next go through the meetings the Today view lists.
+        meetingCard.meetingsToStep = { [weak self] in
+            guard let self else { return [] }
+            return self.calendar.meetings.filter { self.calendar.shows($0.myResponse) }
+        }
         meetingCard.replies = MeetingReplies(
             isAllowed: { [weak self] in self.map { $0.isDemo || $0.auth.hasReplyAccess } ?? false },
             send: { [weak self] meeting, response, note in await self?.reply(response, note: note, to: meeting) },
@@ -148,7 +173,37 @@ final class AppModel {
             directory.loadDemo()
             // VOILA_DEMO_CARD=m2 (or m2,m3 for meetings starting together) opens the card at launch.
             let ids = (ProcessInfo.processInfo.environment["VOILA_DEMO_CARD"] ?? "").split(separator: ",").map(String.init)
-            meetingCard.present(calendar.meetings.filter { ids.contains($0.id) }, activate: false)
+            // VOILA_DEMO_CARD_SIDE=1 opens it as a click in the panel does, beside it.
+            let side = ProcessInfo.processInfo.environment["VOILA_DEMO_CARD_SIDE"] == "1"
+            DispatchQueue.main.asyncAfter(deadline: .now() + (side ? 1 : 0)) { [weak self] in
+                guard let self else { return }
+                self.meetingCard.present(self.calendar.meetings.filter { ids.contains($0.id) }, activate: false,
+                                         beside: side ? self.panel?.panel.frame : nil)
+            }
+            // VOILA_DEMO_PERSON=chloe.martin@acme.com opens that person's profile in a window.
+            if let email = ProcessInfo.processInfo.environment["VOILA_DEMO_PERSON"] {
+                let host = NSHostingController(rootView: PersonProfile(directory: directory, email: email,
+                                                                       fallbackName: ProcessInfo.processInfo.environment["VOILA_DEMO_PERSON_NAME"] ?? email,
+                                                                       isInternal: directory.profile(for: email) != nil,
+                                                                       linkedIn: URL(string: "https://www.linkedin.com/search/results/people/")).background(Theme.background))
+                host.sizingOptions = .preferredContentSize
+                let window = NSWindow(contentViewController: host)
+                window.title = "Profile"
+                window.isReleasedWhenClosed = false
+                window.makeKeyAndOrderFront(nil)
+                demoWindows.append(window)
+            }
+            // VOILA_DEMO_INSIGHTS=week or 1:1s opens the Insights window; VOILA_DEMO_DIGEST=1 prints the digest.
+            if ProcessInfo.processInfo.environment["VOILA_DEMO_INSIGHTS"] != nil { showInsights() }
+            if ProcessInfo.processInfo.environment["VOILA_DEMO_TASKS"] == "1" { showTasksBoard() }
+            if ProcessInfo.processInfo.environment["VOILA_DEMO_DIGEST"] == "1" {
+                let text = digest()
+                print("DIGEST | \(text.title) | \(text.body)")
+                print("ISSUES | " + calendar.issues().map { "\($0.kind.rawValue): \($0.meeting.title) – \($0.text)" }.joined(separator: " | "))
+                fflush(stdout)
+            }
+            // VOILA_DEMO_SETTINGS=general, meetings, colors or focus opens Settings on that tab.
+            if ProcessInfo.processInfo.environment["VOILA_DEMO_SETTINGS"] != nil { showSettings() }
             if ProcessInfo.processInfo.environment["VOILA_DEMO_MENUBAR"] == "1" {
                 DemoSnapshot.showMenuBarPanel(model: self)
             }
@@ -177,6 +232,7 @@ final class AppModel {
         refreshLoop = Task { [weak self] in
             await self?.calendar.refresh()
             await self?.store.bootstrap()
+            self?.sendDigestIfDue()
             var minutes = 0
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(60))
@@ -185,6 +241,7 @@ final class AppModel {
                 // Tasks sync every minute; the calendar changes less often: every 5 minutes.
                 minutes += 1
                 if minutes % 5 == 0 { await self.calendar.refresh() }
+                self.sendDigestIfDue()
             }
         }
     }
@@ -248,10 +305,148 @@ final class AppModel {
         }
     }
 
-    /// Meetings ▸ Other Time Zone…: any of the system's time zones, typed or picked from a list.
-    func chooseSecondTimeZone() {
+    /// Settings ▸ Sync ▸ Connect: signs in to the other Google account (read-only) and copies.
+    func connectSyncAccount() {
+        Task {
+            do {
+                try await syncAuth.signIn()
+                calendar.syncNow()
+            } catch is CancellationError {
+            } catch {
+                store.errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    /// Settings ▸ Sync ▸ Disconnect: removes the upcoming copied blocks, then forgets the account.
+    func disconnectSyncAccount() {
+        Task {
+            await calendar.stopSync()
+            syncAuth.signOut()
+        }
+    }
+
+    /// Opens the Settings window, or brings it back to the front.
+    func showSettings() {
+        if settingsWindow == nil {
+            // The window follows the tab's height (see `fit`).
+            let content = NSHostingController(rootView: SettingsView().environment(self).font(.voila(13))
+                .reportingHeight { [weak self] height in self?.fit(self?.settingsWindow, width: 560, height: height) })
+            let window = NSWindow(contentViewController: content)
+            window.styleMask = [.titled, .closable]
+            window.title = "Settings"
+            window.isReleasedWhenClosed = false
+            window.level = .floating   // the panel floats above ordinary windows; so must this
+            window.center()
+            settingsWindow = window
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        settingsWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    /// Sizes a window to its content's height, keeping its top edge where it is. Done by hand,
+    /// with a whole number of points: letting the hosting controller size the window
+    /// (`sizingOptions = .preferredContentSize`) ends in an endless layout loop, and a crash,
+    /// whenever the content's height is not a whole number.
+    func fit(_ window: NSWindow?, width: CGFloat, height: CGFloat) {
+        guard let window, height > 0 else { return }
+        let limit = (window.screen ?? NSScreen.main)?.visibleFrame.height ?? 900
+        var frame = window.frameRect(forContentRect: NSRect(x: 0, y: 0, width: width, height: min(height, limit - 40)))
+        guard abs(frame.height - window.frame.height) >= 1 || abs(frame.width - window.frame.width) >= 1 else { return }
+        frame.origin = NSPoint(x: window.frame.minX, y: window.frame.maxY - frame.height)
+        window.setFrame(frame, display: true)
+    }
+
+    /// Opens the Tasks window: Now, Later and Completed side by side, with room to work.
+    func showTasksBoard() {
+        if tasksWindow == nil {
+            let window = NSWindow(contentViewController: NSHostingController(rootView: TasksBoard().environment(self).font(.voila(13))))
+            window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+            window.title = "Tasks"
+            window.isReleasedWhenClosed = false
+            window.setContentSize(NSSize(width: 1280, height: 720))
+            window.setFrameAutosaveName("TasksBoard")   // comes back where it was left
+            if !window.setFrameUsingName("TasksBoard") { window.center() }
+            tasksWindow = window
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        tasksWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    /// Opens the Insights window (where the week went, and the 1:1s), or brings it back to the front.
+    func showInsights() {
+        // A fresh window each time, so the figures are read again.
+        insightsWindow?.close()
+        let content = NSHostingController(rootView: InsightsView().environment(self).font(.voila(13))
+            .reportingHeight { [weak self] height in self?.fit(self?.insightsWindow, width: 480, height: height) })
+        let window = NSWindow(contentViewController: content)
+        window.styleMask = [.titled, .closable]
+        window.title = "Insights"
+        window.isReleasedWhenClosed = false
+        window.level = .floating
+        window.center()
+        insightsWindow = window
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    // MARK: Morning digest
+
+    /// Whether a summary of the day is sent as a notification each morning (Settings ▸ General).
+    private(set) var sendsDigest = UserDefaults.standard.object(forKey: "morningDigest") as? Bool ?? true
+
+    func setSendsDigest(_ on: Bool) {
+        sendsDigest = on
+        UserDefaults.standard.set(on, forKey: "morningDigest")
+        if on { sendDigestIfDue() }
+    }
+
+    /// "5 meetings today, first at 9:30" with what to check and the tasks due.
+    func digest(now: Date = .now) -> (title: String, body: String) {
+        let cal = Calendar.current
+        let today = calendar.meetings(on: now).filter { !$0.isDeclined && $0.hasGuests }
+        let first = today.filter { $0.end > now }.min { $0.start < $1.start }
+        var title = today.isEmpty ? "No meetings today" : (today.count == 1 ? "1 meeting today" : "\(today.count) meetings today")
+        if let first {
+            title += first.start > now ? ", next at \(first.start.formatted(date: .omitted, time: .shortened))" : ", one on now"
+        }
+        let issues = calendar.issues(now: now).filter { cal.isDate($0.meeting.start, inSameDayAs: now) }
+        var lines: [String] = []
+        let unanswered = issues.filter { $0.kind == .unanswered }.count
+        let rest = issues.count - unanswered
+        if unanswered > 0 { lines.append(unanswered == 1 ? "1 invitation to answer" : "\(unanswered) invitations to answer") }
+        if rest > 0 { lines.append(rest == 1 ? "1 other thing to check" : "\(rest) other things to check") }
+        let due = store.tasks.filter { !$0.isCompleted && $0.parent == nil && store.isDue($0) }.count
+        if due > 0 { lines.append(due == 1 ? "1 task due" : "\(due) tasks due") }
+        let hours = today.reduce(0) { $0 + $1.duration } / 3600
+        if !today.isEmpty { lines.insert("\(hours.formatted(.number.precision(.fractionLength(0...1))))h in meetings", at: 0) }
+        return (title, lines.isEmpty ? "Nothing to check and no tasks due." : lines.joined(separator: " · "))
+    }
+
+    /// Sends today's digest once, on a working day, the first time the calendar is loaded after 6:00.
+    func sendDigestIfDue() {
+        let now = Date(), cal = Calendar.current
+        let day = now.formatted(.iso8601.year().month().day())
+        guard sendsDigest, !isDemo, showsCalendar, calendar.hasLoaded, cal.component(.hour, from: now) >= 6,
+              calendar.focus.weekdays.contains(cal.component(.weekday, from: now)),
+              UserDefaults.standard.string(forKey: "digestDay") != day else { return }
+        UserDefaults.standard.set(day, forKey: "digestDay")
+        let text = digest(now: now)
+        let center = UNUserNotificationCenter.current()
+        center.delegate = DigestPresenter.shared
+        center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+            guard granted else { return }
+            let content = UNMutableNotificationContent()
+            content.title = text.title
+            content.body = text.body
+            center.add(UNNotificationRequest(identifier: "digest-\(day)", content: content, trigger: nil))
+        }
+    }
+
+    /// Settings ▸ Other…: any of the system's time zones, typed or picked from a list.
+    func chooseTimeZone(slot: Int) {
         let alert = NSAlert()
-        alert.messageText = "Second Time Zone"
+        alert.messageText = slot == 0 ? "Second Time Zone" : "Third Time Zone"
         alert.informativeText = "Type a city or pick a time zone from the list. It is shown next to your local time on the timeline and the meeting card."
         let ids = TimeZone.knownTimeZoneIdentifiers.filter { $0.contains("/") }
         let titles = ids.map { $0.replacingOccurrences(of: "_", with: " ") }
@@ -260,7 +455,7 @@ final class AppModel {
         box.completes = true
         box.numberOfVisibleItems = 12
         box.placeholderString = "Europe/Paris"
-        box.stringValue = calendar.secondTimeZoneID?.replacingOccurrences(of: "_", with: " ") ?? ""
+        box.stringValue = calendar.extraTimeZoneIDs[slot]?.replacingOccurrences(of: "_", with: " ") ?? ""
         alert.accessoryView = box
         alert.addButton(withTitle: "Save")
         alert.addButton(withTitle: "Cancel")
@@ -268,35 +463,20 @@ final class AppModel {
         NSApp.activate(ignoringOtherApps: true)
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         let typed = box.stringValue.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !typed.isEmpty else { calendar.setSecondTimeZone(nil); return }
+        guard !typed.isEmpty else { calendar.setExtraTimeZone(nil, slot: slot); return }
         // "Europe/Paris" as listed, or just the city ("paris", "new york").
         let match = titles.firstIndex { $0.lowercased() == typed }
             ?? titles.firstIndex { $0.lowercased().hasSuffix("/" + typed) }
             ?? titles.firstIndex { $0.lowercased().contains(typed) }
         guard let match else { NSSound.beep(); return }
-        calendar.setSecondTimeZone(ids[match])
-    }
-
-    /// Meetings ▸ Internal Email Domains…: other domains whose guests count as colleagues.
-    func editInternalDomains() {
-        let alert = NSAlert()
-        alert.messageText = "Internal Email Domains"
-        alert.informativeText = "Guests from your own email domain are always internal. Add other domains that should count as internal too, separated by commas. Their subdomains are included."
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
-        field.placeholderString = "example.com, example.org"
-        field.stringValue = calendar.internalDomains.joined(separator: ", ")
-        alert.accessoryView = field
-        alert.addButton(withTitle: "Save")
-        alert.addButton(withTitle: "Cancel")
-        alert.window.initialFirstResponder = field
-        NSApp.activate(ignoringOtherApps: true)
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        calendar.setInternalDomains(Meeting.parseDomains(field.stringValue))
+        calendar.setExtraTimeZone(ids[match], slot: slot)
     }
 
     /// Opens the meeting card on request (a click in the Today view or the menu bar).
     func showMeeting(_ meeting: Meeting) {
-        meetingCard.present([meeting], activate: true)
+        // Beside the panel when it is on screen; the centered card is for the start-time notice.
+        let anchor = (panel?.panel.isVisible ?? false) ? panel?.panel.frame : nil
+        meetingCard.present([meeting], activate: true, beside: anchor)
     }
 
     /// Answers an invitation from the meeting card; returns what went wrong, or nil.
@@ -506,32 +686,20 @@ enum MenuBarLabel {
         var text: String
     }
 
-    /// The app icon's mark, for when there is nothing to count: a three-quarter progress ring
-    /// around a checkmark.
+    /// The app icon's mark, for when there is nothing to count: the checkmark alone.
     static let mark: NSImage = {
         let side: CGFloat = 18
         let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { _ in
-            let center = NSPoint(x: side / 2, y: side / 2), radius: CGFloat = 6.9
-            let track = NSBezierPath(ovalIn: NSRect(x: center.x - radius, y: center.y - radius,
-                                                    width: radius * 2, height: radius * 2))
-            track.lineWidth = 1.6
-            NSColor.black.withAlphaComponent(0.3).setStroke()
-            track.stroke()
-
-            NSColor.black.setStroke()
-            let arc = NSBezierPath()
-            arc.appendArc(withCenter: center, radius: radius, startAngle: 90, endAngle: 180, clockwise: true)
-            arc.lineWidth = 1.6
-            arc.lineCapStyle = .round
-            arc.stroke()
-
+            let center = NSPoint(x: side / 2, y: side / 2)
+            // Same proportions as the app icon's checkmark.
             let check = NSBezierPath()
-            check.move(to: NSPoint(x: center.x - 3.1, y: center.y + 0.1))
-            check.line(to: NSPoint(x: center.x - 0.8, y: center.y - 2.3))
-            check.line(to: NSPoint(x: center.x + 3.3, y: center.y + 2.5))
-            check.lineWidth = 1.8
+            check.move(to: NSPoint(x: center.x - 5.6, y: center.y - 0.2))
+            check.line(to: NSPoint(x: center.x - 1.8, y: center.y - 4.2))
+            check.line(to: NSPoint(x: center.x + 5.8, y: center.y + 4.4))
+            check.lineWidth = 2.5
             check.lineCapStyle = .round
             check.lineJoinStyle = .round
+            NSColor.black.setStroke()
             check.stroke()
             return true
         }
@@ -573,98 +741,36 @@ struct MenuBarSettingsItems: View {
     var body: some View {
         Button(model.isCompact ? "Expand Panel" : "Compact Panel") { model.setCompact(!model.isCompact) }
             .disabled(model.dockEdge != nil)
-        Menu("Sidebar") {
-            Picker("Dock to Screen Edge", selection: Binding(get: { model.dockEdge?.rawValue ?? "" },
-                                                             set: { model.setDock(DockEdge(rawValue: $0)) })) {
-                Text("Off (Floating Panel)").tag("")
-                Text("Left Edge").tag(DockEdge.left.rawValue)
-                Text("Right Edge").tag(DockEdge.right.rawValue)
-            }
-            .pickerStyle(.inline)
-            Toggle("Hide When Not in Use", isOn: Binding(get: { model.sidebarAutoHides },
-                                                         set: { model.setSidebarAutoHides($0) }))
-                .disabled(model.dockEdge == nil)
-        }
-        Divider()
-        Toggle("Launch at Login", isOn: Binding(get: { model.launchAtLogin },
-                                               set: { model.setLaunchAtLogin($0) }))
-        Toggle("Show in Dock", isOn: Binding(get: { model.showInDock },
-                                            set: { model.setShowInDock($0) }))
-        AppearancePicker()
-        if model.showsCalendar { MeetingSettingsMenu() }
-        if model.auth.isSignedIn {
-            Button("Sign Out of Google") { model.signOut() }
-        }
+        Button("Settings…") { model.showSettings() }
+            .keyboardShortcut(",")
+        if model.showsTasks && !model.isCalendarOnly { Button("Tasks…") { model.showTasksBoard() } }
+        if model.showsCalendar { Button("Insights…") { model.showInsights() } }
         Divider()
         if model.updater.isAvailable {
             Button("Check for Updates…") { model.updater.checkForUpdates() }
                 .disabled(!model.updater.canCheckForUpdates)
-            Toggle("Check for Updates Automatically", isOn: Binding(get: { model.updater.checksAutomatically },
-                                                                    set: { model.updater.setChecksAutomatically($0) }))
-            Toggle("Install Updates Automatically", isOn: Binding(get: { model.updater.installsAutomatically },
-                                                                  set: { model.updater.setInstallsAutomatically($0) }))
-                .disabled(!model.updater.checksAutomatically)
+        }
+        if model.auth.isSignedIn {
+            Button("Sign Out of Google") { model.signOut() }
         }
         Button("Quit Voilà") { NSApp.terminate(nil) }
             .keyboardShortcut("q")
     }
 }
 
-/// "Meetings ▸" submenu: when the card appears, and which of your replies keep a meeting on screen.
-struct MeetingSettingsMenu: View {
-    @Environment(AppModel.self) private var model
+/// Lets the morning digest show as a banner even while Voilà is the app in front.
+final class DigestPresenter: NSObject, UNUserNotificationCenterDelegate {
+    static let shared = DigestPresenter()
 
-    var body: some View {
-        let calendar = model.calendar
-        Menu("Meetings") {
-            Picker("Show Meeting Card", selection: Binding(get: { calendar.reminderLead ?? -1 },
-                                                           set: { calendar.setReminderLead($0 < 0 ? nil : $0) })) {
-                ForEach(CalendarStore.reminderChoices, id: \.title) { choice in
-                    Text(choice.title).tag(choice.lead ?? -1)
-                }
-            }
-            Divider()
-            Toggle("Show Unanswered Meetings", isOn: Binding(get: { calendar.showUnanswered },
-                                                             set: { calendar.setShow(.needsAction, $0) }))
-            Toggle("Show Tentative Meetings", isOn: Binding(get: { calendar.showTentative },
-                                                            set: { calendar.setShow(.tentative, $0) }))
-            Toggle("Show Declined Meetings", isOn: Binding(get: { calendar.showDeclined },
-                                                           set: { calendar.setShow(.declined, $0) }))
-            Divider()
-            Picker("Second Time Zone", selection: Binding(get: { calendar.secondTimeZoneID ?? "" },
-                                                          set: { calendar.setSecondTimeZone($0.isEmpty ? nil : $0) })) {
-                Text("None").tag("")
-                Divider()
-                ForEach(SecondTimeZone.choices, id: \.id) { choice in
-                    Text(SecondTimeZone.title(city: choice.city, id: choice.id)).tag(choice.id)
-                }
-                // A zone picked with "Other Time Zone…" that isn't in the list above.
-                if let id = calendar.secondTimeZoneID, !SecondTimeZone.choices.contains(where: { $0.id == id }) {
-                    Divider()
-                    Text(SecondTimeZone.title(city: SecondTimeZone.city(of: id), id: id)).tag(id)
-                }
-            }
-            Button("Other Time Zone…") { model.chooseSecondTimeZone() }
-            Button(calendar.internalDomains.isEmpty ? "Internal Email Domains…"
-                   : "Internal Email Domains (\(calendar.internalDomains.count))…") { model.editInternalDomains() }
-            if model.auth.isSignedIn, !model.auth.hasDirectoryAccess {
-                Divider()
-                // Connected before job titles existed (or the permission was unticked).
-                Button("Show Colleagues' Job Titles…") { model.connectCalendar() }
-            }
-        }
-    }
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async
+        -> UNNotificationPresentationOptions { [.banner, .list, .sound] }
 }
 
-/// "Appearance ▸ Match System / Light / Dark" submenu, used in the menu bar and ⋯ menus.
-struct AppearancePicker: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        Picker("Appearance", selection: Binding(get: { model.appearance }, set: { model.setAppearance($0) })) {
-            ForEach(AppearanceMode.allCases) { mode in
-                Text(mode.title).tag(mode)
-            }
-        }
+extension View {
+    /// Takes its own height, whatever the window's, and reports it rounded up to a whole point.
+    func reportingHeight(_ onChange: @escaping (CGFloat) -> Void) -> some View {
+        fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.height.rounded(.up) }, action: onChange)
+            .frame(maxHeight: .infinity, alignment: .top)
     }
 }

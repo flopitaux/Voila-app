@@ -15,7 +15,7 @@ struct MenuBarPanel: View {
                     header(now: context.date, day: day)
                     if model.showsCalendar {
                         DayTimeline(meetings: model.calendar.meetings(on: day), now: context.date, day: day,
-                                    secondZone: model.calendar.secondTimeZone,
+                                    extraZones: model.calendar.extraTimeZones,
                                     onOpen: { meeting in dismiss(); model.showMeeting(meeting) },
                                     onJoin: { meeting in dismiss(); model.join(meeting) })
                             .id(dayOffset)   // a fresh scroll position for each day
@@ -185,8 +185,8 @@ struct DayTimeline: View {
     var now: Date
     /// The day drawn (any moment of it); today unless the user stepped to another day.
     var day: Date
-    /// A second column of hours in another time zone, left of the local one.
-    var secondZone: TimeZone? = nil
+    /// One more column of hours for each other time zone, left of the local one.
+    var extraZones: [TimeZone] = []
     var onOpen: (Meeting) -> Void
     var onJoin: (Meeting) -> Void
 
@@ -194,7 +194,7 @@ struct DayTimeline: View {
 
     private static let hourHeight: CGFloat = 50
     private static let labelWidth: CGFloat = 36
-    private var gutter: CGFloat { secondZone == nil ? 44 : 44 + Self.labelWidth + 6 }
+    private var gutter: CGFloat { 44 + CGFloat(extraZones.count) * (Self.labelWidth + 6) }
 
     /// A meeting with its column among the meetings it overlaps.
     private struct Slot: Identifiable {
@@ -254,11 +254,17 @@ struct DayTimeline: View {
         let hours = self.hours
         let height = CGFloat(hours.upperBound - hours.lowerBound) * Self.hourHeight
         VStack(alignment: .leading, spacing: 2) {
-          if let secondZone {
-            // Which column is which: "CET  PST".
+          if !extraZones.isEmpty {
+            // Which column is which: "🇮🇳  🇫🇷  PST" (the zone's short name when it has no flag).
             HStack(spacing: 6) {
-                Text(SecondTimeZone.short(secondZone, at: day)).frame(width: Self.labelWidth, alignment: .trailing)
-                Text(SecondTimeZone.short(.current, at: day)).frame(width: Self.labelWidth, alignment: .trailing)
+                ForEach(extraZones, id: \.identifier) { zone in
+                    Text(SecondTimeZone.flag(zone) ?? SecondTimeZone.short(zone, at: day))
+                        .frame(width: Self.labelWidth, alignment: .trailing)
+                        .help(SecondTimeZone.short(zone, at: day))
+                }
+                Text(SecondTimeZone.flag(.current) ?? SecondTimeZone.short(.current, at: day))
+                    .frame(width: Self.labelWidth, alignment: .trailing)
+                    .help(SecondTimeZone.short(.current, at: day))
             }
             .font(.voila(9, .semibold))
             .foregroundStyle(.tertiary)
@@ -305,8 +311,8 @@ struct DayTimeline: View {
     private func grid(_ hours: ClosedRange<Int>) -> some View {
         ForEach(Array(hours), id: \.self) { hour in
             HStack(spacing: 6) {
-                if let secondZone {
-                    Text(label(hour, in: secondZone))
+                ForEach(extraZones, id: \.identifier) { zone in
+                    Text(label(hour, in: zone))
                         .font(.voila(10))
                         .monospacedDigit()
                         .foregroundStyle(.tertiary)

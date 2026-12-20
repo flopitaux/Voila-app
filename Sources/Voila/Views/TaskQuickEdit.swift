@@ -1,212 +1,313 @@
 import SwiftUI
 
-/// Popover opened by clicking a task title: one-click estimate chips, a custom estimate,
-/// and the title itself for quick renaming.
+/// The task editor, opened by clicking a task's card: every setting of the task on one sheet,
+/// one line each (list, due date, estimate, topic, assignee, notes). A choice applies at once
+/// and the editor stays open, so several can be set in one go; Done, Return in the title or a
+/// click outside closes it.
 struct TaskQuickEdit: View {
     @Environment(AppModel.self) private var model
     var task: GTask
     var dismiss: () -> Void
 
     @State private var title = ""
+    @State private var note = ""
     @State private var custom = ""
     @State private var customInvalid = false
-    @State private var showCalendar = false
+    @State private var newTopic = ""
+    @State private var newAssignee = ""
     @State private var pickedDate = Date()
+    @FocusState private var titleFocused: Bool
 
     private var store: TaskStore { model.store }
-    private var current: TimeInterval? { liveTask.track.estimate }
-    /// The freshest copy of the task (it may have changed since the popover opened).
+    /// The freshest copy of the task (it changes as the editor sets things).
     private var liveTask: GTask { store.task(withID: task.id) ?? task }
+    private var track: TrackInfo { liveTask.track }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            TextField("Task title", text: $title)
+        VStack(alignment: .leading, spacing: 0) {
+            TextField("Task title", text: $title, axis: .vertical)
                 .textFieldStyle(.plain)
-                .font(.voila(14, .semibold))
-                .padding(8)
-                .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .onSubmit { saveTitle(); dismiss() }
+                .font(.voila(15, .semibold))
+                .lineLimit(1...3)
+                .focused($titleFocused)
+                .onSubmit { close() }
+                .padding(.horizontal, 16)
+                .padding(.top, 14)
+                .padding(.bottom, 12)
 
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Label("Estimate", systemImage: "timer")
-                        .font(.voila(11, .semibold))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    if current != nil {
-                        Button("Clear") { setEstimate(nil) }
-                            .buttonStyle(.plain)
-                            .font(.voila(11, .medium))
-                            .foregroundStyle(.secondary)
-                            .pointerStyle(.link)
-                    }
+            Rectangle().fill(Theme.cardStroke).frame(height: 1)
+
+            VStack(alignment: .leading, spacing: 12) {
+                if task.parent == nil {   // subtasks follow their parent's list and day
+                    if track.assignee == nil { row("List", "tray") { listPicker } }
+                    row("Due", "calendar") { dueControls }
                 }
-
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 5), spacing: 6) {
-                    ForEach(EstimateOption.all, id: \.self) { seconds in
-                        let selected = current.map { abs($0 - seconds) < 1 } ?? false
-                        Button { setEstimate(seconds) } label: {
-                            Text(DurationFormat.short(seconds).replacingOccurrences(of: " ", with: ""))
-                                .font(.voila(12, .semibold))
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 6)
-                                .foregroundStyle(selected ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
-                                .background(selected ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.cardStroke),
-                                            in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .pointerStyle(.link)
-                    }
-                }
-
-                TextField("Custom: 1h20, 50…", text: $custom)
-                    .textFieldStyle(.plain)
-                    .font(.voila(12))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
-                    .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(Theme.overdue.opacity(customInvalid ? 0.8 : 0), lineWidth: 1))
-                    .onSubmit {
-                        if let seconds = DurationFormat.parse(custom), seconds > 0 { setEstimate(seconds) }
-                        else { customInvalid = true }
-                    }
-                    .onChange(of: custom) { customInvalid = false }
+                row("Estimate", "timer") { estimateControls }
+                row("Topic", "tag") { topicControls }
+                row("Assigned to", "person") { assigneeControls }
+                row("Notes", "text.alignleft") { notesField }
             }
+            .padding(16)
 
-            if task.parent == nil { daySection }   // subtasks follow their parent's day
-
-            let spent = liveTask.track.elapsed()
-            if spent >= 1 {
-                HStack {
-                    Text("Tracked \(DurationFormat.short(spent))")
-                        .font(.voila(11, .medium))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Reset") { Task { await store.resetTime(for: liveTask) } }
-                        .buttonStyle(.plain)
-                        .font(.voila(11, .medium))
-                        .foregroundStyle(.secondary)
-                        .pointerStyle(.link)
-                }
-            }
+            Rectangle().fill(Theme.cardStroke).frame(height: 1)
+            footer
         }
-        .padding(14)
-        .frame(width: 290)
-        .onAppear { title = task.title ?? "" }
-        .onDisappear(perform: saveTitle)
+        .frame(width: 470)
+        .background(Theme.background.padding(-80))
+        .onAppear {
+            title = task.title ?? ""
+            note = liveTask.noteBody
+            pickedDate = liveTask.dueDate ?? .now
+        }
+        .onDisappear { saveTitle(); saveNote() }
     }
 
-    private func setEstimate(_ seconds: TimeInterval?) {
-        saveTitle()
-        let target = liveTask
-        Task { await store.setEstimate(seconds, for: target) }
-        dismiss()
+    // MARK: - Layout
+
+    /// One setting: its name on the left, its controls on the right.
+    private func row(_ name: String, _ symbol: String, @ViewBuilder content: () -> some View) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Label(name, systemImage: symbol)
+                .font(.voila(11.5, .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 96, alignment: .leading)
+            VStack(alignment: .leading, spacing: 6) { content() }
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 
-    // MARK: - Day
-
-    private struct DayOption: Identifiable {
-        let id: String
-        let label: String
-        let date: Date?   // nil = no due date
+    /// A one-click choice; the current one is filled.
+    private func chip(_ text: String, selected: Bool, color: Color? = nil, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(text)
+                .font(.voila(11.5, .semibold))
+                .lineLimit(1)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .foregroundStyle(selected ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                .background(selected ? (color.map { AnyShapeStyle($0) } ?? AnyShapeStyle(Theme.accent)) : AnyShapeStyle(Theme.cardStroke), in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .pointerStyle(.link)
     }
 
-    private var dayOptions: [DayOption] {
+    private func field(_ prompt: String, text: Binding<String>, invalid: Bool = false, onSubmit: @escaping () -> Void) -> some View {
+        TextField(prompt, text: text)
+            .textFieldStyle(.plain)
+            .font(.voila(12))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(Theme.overdue.opacity(invalid ? 0.8 : 0), lineWidth: 1))
+            .onSubmit(onSubmit)
+    }
+
+    // MARK: - List
+
+    private var listPicker: some View {
+        let isNow = store.bucket(of: liveTask) == .now
+        return HStack(spacing: 6) {
+            chip("☀︎ Now", selected: isNow) { let target = liveTask; Task { await store.setNow(true, for: target) } }
+            chip("☾ Later", selected: !isNow) { let target = liveTask; Task { await store.setNow(false, for: target) } }
+        }
+    }
+
+    // MARK: - Due
+
+    private var dueControls: some View {
+        let due = liveTask.dueDate
         let cal = Calendar.current
         let today = cal.startOfDay(for: .now)
         func day(_ n: Int) -> Date { cal.date(byAdding: .day, value: n, to: today)! }
-        var options = [DayOption(id: "today", label: "Today", date: today),
-                       DayOption(id: "tomorrow", label: "Tomorrow", date: day(1))]
-        for n in 2...5 {
-            options.append(DayOption(id: "d\(n)", label: day(n).formatted(.dateTime.weekday(.abbreviated)), date: day(n)))
-        }
-        options.append(DayOption(id: "week", label: "Next wk", date: day(7)))
-        options.append(DayOption(id: "2weeks", label: "In 2 wks", date: day(14)))
-        return options
-    }
-
-    private var daySection: some View {
-        let due = liveTask.dueDate
-        let cal = Calendar.current
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Label("Due date", systemImage: "calendar")
-                    .font(.voila(11, .semibold))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text(due.map { DueDate.label(for: $0).text } ?? "None")
-                    .font(.voila(11, .medium))
-                    .foregroundStyle(due.map { DueDate.label(for: $0).urgency.tint } ?? .secondary)
-                if due != nil {
-                    Button("Remove") { setDay(nil) }
-                        .buttonStyle(.plain)
-                        .font(.voila(11, .medium))
-                        .foregroundStyle(.secondary)
-                        .pointerStyle(.link)
-                        .help("Remove the due date")
+        let options: [(String, Date)] = [("Today", today), ("Tomorrow", day(1))]
+            + (2...4).map { (day($0).formatted(.dateTime.weekday(.abbreviated)), day($0)) }
+            + [("Next week", day(7))]
+        return Group {
+            FlowLayout(spacing: 6) {
+                ForEach(options, id: \.0) { option in
+                    chip(option.0, selected: due.map { cal.isDate($0, inSameDayAs: option.1) } ?? false) { setDay(option.1) }
                 }
+                chip("None", selected: due == nil) { setDay(nil) }
             }
-
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
-                ForEach(dayOptions) { option in
-                    let selected: Bool = {
-                        switch (option.date, due) {
-                        case (nil, nil): return true
-                        case let (d?, current?): return cal.isDate(d, inSameDayAs: current)
-                        default: return false
-                        }
-                    }()
-                    Button { setDay(option.date) } label: {
-                        Text(option.label)
-                            .font(.voila(11.5, .semibold))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6)
-                            .foregroundStyle(selected ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
-                            .background(selected ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.cardStroke),
-                                        in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .pointerStyle(.link)
-                }
-            }
-
-            Button {
-                pickedDate = due ?? .now
-                withAnimation(.smooth(duration: 0.2)) { showCalendar.toggle() }
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: showCalendar ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 8, weight: .bold))
-                    Text("Pick a date…")
-                }
-                .font(.voila(11, .medium))
-                .foregroundStyle(.secondary)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .pointerStyle(.link)
-
-            if showCalendar {
-                DatePicker("", selection: $pickedDate, in: Calendar.current.startOfDay(for: .now)...,
-                           displayedComponents: .date)
-                    .datePickerStyle(.graphical)
+            HStack(spacing: 6) {
+                Text("Other date").font(.voila(11.5)).foregroundStyle(.secondary)
+                DatePicker("", selection: $pickedDate, displayedComponents: .date)
+                    .datePickerStyle(.compact)
                     .labelsHidden()
-                    .frame(maxWidth: .infinity)
-                    .onChange(of: pickedDate) { setDay(Calendar.current.startOfDay(for: pickedDate)) }
+                    .onChange(of: pickedDate) {
+                        let picked = cal.startOfDay(for: pickedDate)
+                        if due.map({ !cal.isDate($0, inSameDayAs: picked) }) ?? true { setDay(picked) }
+                    }
+                if let due {
+                    let label = DueDate.label(for: due)
+                    Text(label.text).font(.voila(11.5, .semibold)).foregroundStyle(label.urgency.tint)
+                }
             }
         }
     }
 
-    /// Sets the deadline only; Now / Later is chosen separately.
     private func setDay(_ date: Date?) {
-        saveTitle()
         let target = liveTask
+        if let date { pickedDate = date }
         Task { await store.setDue(date, for: target) }
+    }
+
+    // MARK: - Estimate
+
+    private var estimateControls: some View {
+        let current = track.estimate
+        let isPreset = current.map { value in EstimateOption.all.contains { abs($0 - value) < 1 } } ?? false
+        return Group {
+            FlowLayout(spacing: 6) {
+                ForEach(EstimateOption.all, id: \.self) { seconds in
+                    chip(DurationFormat.short(seconds).replacingOccurrences(of: " ", with: ""),
+                         selected: current.map { abs($0 - seconds) < 1 } ?? false) { setEstimate(seconds) }
+                }
+                chip("None", selected: current == nil) { setEstimate(nil) }
+            }
+            HStack(spacing: 6) {
+                field("Other: 1h20, 50…", text: $custom, invalid: customInvalid) {
+                    if let seconds = DurationFormat.parse(custom), seconds > 0 { setEstimate(seconds); custom = "" }
+                    else { customInvalid = true }
+                }
+                .frame(width: 130)
+                .onChange(of: custom) { customInvalid = false }
+                if let current, !isPreset {
+                    Text(DurationFormat.short(current)).font(.voila(11.5, .semibold)).foregroundStyle(Theme.accent)
+                }
+                Spacer(minLength: 0)
+                let spent = track.elapsed()
+                if spent >= 1 {
+                    Text("Tracked \(DurationFormat.short(spent))").font(.voila(11)).foregroundStyle(.secondary)
+                    Button("Reset") { let target = liveTask; Task { await store.resetTime(for: target) } }
+                        .buttonStyle(.plain).font(.voila(11, .medium)).foregroundStyle(.secondary).pointerStyle(.link)
+                        .help("Set the tracked time back to zero")
+                }
+            }
+        }
+    }
+
+    private func setEstimate(_ seconds: TimeInterval?) {
+        let target = liveTask
+        Task { await store.setEstimate(seconds, for: target) }
+    }
+
+    // MARK: - Topic
+
+    private var topicControls: some View {
+        let current = track.topic
+        return Group {
+            FlowLayout(spacing: 6) {
+                ForEach(store.topics, id: \.self) { topic in
+                    chip(topic, selected: current == topic, color: store.color(ofTopic: topic)) { setTopic(current == topic ? nil : topic) }
+                }
+                // A topic no other open task has yet.
+                if let current, !store.topics.contains(current) { chip(current, selected: true) { setTopic(nil) } }
+                chip("None", selected: current == nil) { setTopic(nil) }
+            }
+            field("New topic…", text: $newTopic) {
+                if Topic.normalize(newTopic) != nil { setTopic(newTopic); newTopic = "" }
+            }
+            .frame(width: 180)
+        }
+    }
+
+    private func setTopic(_ topic: String?) {
+        let target = liveTask
+        Task { await store.setTopic(topic, for: target) }
+    }
+
+    // MARK: - Assignee
+
+    /// Type a name to pick a colleague from the directory, or press Return to keep it as typed.
+    /// A label of your own: the person is not told.
+    @ViewBuilder private var assigneeControls: some View {
+        if let name = track.assigneeName {
+            HStack(spacing: 7) {
+                Avatar(name: name, photo: model.directory.photo(for: track.assigneeEmail), size: 22)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(name).font(.voila(12, .semibold))
+                    if let title = model.directory.title(for: track.assigneeEmail) {
+                        Text(title).font(.voila(10.5)).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 0)
+                Button("Remove") { setAssignee(nil) }
+                    .buttonStyle(.plain).font(.voila(11, .medium)).foregroundStyle(.secondary).pointerStyle(.link)
+                    .help("Assign to nobody")
+            }
+        } else {
+            let matches = model.directory.people(matching: newAssignee, limit: 4)
+            field("Me. Type a colleague's name…", text: $newAssignee) {
+                if let first = matches.first { setAssignee("\(first.name) <\(first.email)>") }
+                else if !newAssignee.trimmingCharacters(in: .whitespaces).isEmpty { setAssignee(newAssignee) }
+            }
+            ForEach(matches, id: \.email) { person in
+                Button { setAssignee("\(person.name) <\(person.email)>") } label: {
+                    HStack(spacing: 7) {
+                        Avatar(name: person.name, photo: model.directory.photo(for: person.email), size: 20)
+                        Text(person.name).font(.voila(12))
+                        if let title = person.title {
+                            Text(title).font(.voila(10.5)).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .pointerStyle(.link)
+            }
+        }
+    }
+
+    private func setAssignee(_ assignee: String?) {
+        let target = liveTask
+        newAssignee = ""
+        Task { await store.setAssignee(assignee, for: target) }
+    }
+
+    // MARK: - Notes
+
+    private var notesField: some View {
+        TextField("Add a note…", text: $note, axis: .vertical)
+            .textFieldStyle(.plain)
+            .font(.voila(12))
+            .lineLimit(2...6)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+    }
+
+    // MARK: - Footer
+
+    private var footer: some View {
+        HStack(spacing: 10) {
+            Button(role: .destructive) {
+                let target = liveTask
+                dismiss()
+                Task { await store.delete(target) }
+            } label: { Label("Delete", systemImage: "trash") }
+                .buttonStyle(.plain).font(.voila(12)).foregroundStyle(Theme.overdueText).pointerStyle(.link)
+            Spacer()
+            Button {
+                saveTitle(); saveNote()
+                let target = liveTask
+                dismiss()
+                Task { await store.complete(target) }
+            } label: { Label("Mark as Done", systemImage: "checkmark") }
+                .controlSize(.regular)
+            Button("Done") { close() }
+                .keyboardShortcut(.defaultAction)
+                .controlSize(.regular)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+    }
+
+    private func close() {
+        saveTitle(); saveNote()
         dismiss()
     }
 
@@ -215,5 +316,47 @@ struct TaskQuickEdit: View {
         guard !trimmed.isEmpty, trimmed != (liveTask.title ?? "") else { return }
         let target = liveTask
         Task { await store.rename(target, to: trimmed) }
+    }
+
+    private func saveNote() {
+        let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed != liveTask.noteBody else { return }
+        let target = liveTask
+        Task { await store.setNote(trimmed, for: target) }
+    }
+}
+
+/// Lays its children out in rows, wrapping to the next row when one is full.
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = arrange(subviews, width: proposal.width ?? .infinity)
+        return CGSize(width: proposal.width ?? rows.width, height: rows.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let rows = arrange(subviews, width: bounds.width)
+        for (index, point) in rows.points.enumerated() {
+            subviews[index].place(at: CGPoint(x: bounds.minX + point.x, y: bounds.minY + point.y), proposal: .unspecified)
+        }
+    }
+
+    private func arrange(_ subviews: Subviews, width: CGFloat) -> (points: [CGPoint], width: CGFloat, height: CGFloat) {
+        var points: [CGPoint] = []
+        var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0, widest: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > 0, x + size.width > width {
+                x = 0
+                y += rowHeight + spacing
+                rowHeight = 0
+            }
+            points.append(CGPoint(x: x, y: y))
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+            widest = max(widest, x - spacing)
+        }
+        return (points, widest, y + rowHeight)
     }
 }

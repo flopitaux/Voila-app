@@ -7,11 +7,38 @@ import Foundation
 ///
 /// `42m10s` = time already spent, `1h` = estimate, `▶ <date>` = running since,
 /// `now` = the task is in Now (actively worked on), independent of its due date.
+///
+/// The task's topic (AgentDB, Spotter, Customer…) is a line of its own just above, so versions of
+/// Voilà that don't know about topics keep it as part of the note:
+///
+///     🏷 Spotter
+///
+/// So is the person the task is assigned to. Google Tasks has no way to assign a task to someone
+/// else through its API, so this is Voilà's own label, kept with the task:
+///
+///     👤 Ana Silva <ana.silva@acme.com>
 struct TrackInfo: Equatable {
     var spent: TimeInterval = 0
     var estimate: TimeInterval?
     var runningSince: Date?
     var isNow = false
+    /// The topic this task belongs to, if any.
+    var topic: String?
+    /// Who the task is assigned to: "Ana Silva <ana.silva@acme.com>", or a name alone.
+    var assignee: String?
+
+    /// "Ana Silva".
+    var assigneeName: String? {
+        guard let assignee else { return nil }
+        let name = assignee.split(separator: "<").first.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
+        return name.isEmpty ? assigneeEmail : name
+    }
+    /// "ana.silva@acme.com", when the person was picked from the directory.
+    var assigneeEmail: String? {
+        guard let assignee, let open = assignee.lastIndex(of: "<"), let close = assignee.lastIndex(of: ">"), open < close
+        else { return nil }
+        return String(assignee[assignee.index(after: open)..<close]).lowercased()
+    }
 
     var isRunning: Bool { runningSince != nil }
     var hasTime: Bool { spent >= 1 || estimate != nil || runningSince != nil }
@@ -28,13 +55,18 @@ struct TrackInfo: Equatable {
 
     /// Folds the running segment into `spent` and stops the clock.
     func paused(at now: Date = .now) -> TrackInfo {
-        TrackInfo(spent: elapsed(at: now).rounded(), estimate: estimate, runningSince: nil, isNow: isNow)
+        var copy = self
+        copy.spent = elapsed(at: now).rounded()
+        copy.runningSince = nil
+        return copy
     }
 }
 
 enum NotesCodec {
     static let marker = "⏱"
     static let nowFlag = "now"
+    static let topicMarker = "\u{1F3F7}"   // 🏷
+    static let assigneeMarker = "\u{1F464}"   // 👤
 
     static func parse(_ notes: String?) -> (body: String, track: TrackInfo) {
         guard let notes, !notes.isEmpty else { return ("", TrackInfo()) }
@@ -44,12 +76,41 @@ enum NotesCodec {
             track = parseLine(lines[idx])
             lines.remove(at: idx)
         }
+        if let idx = lines.lastIndex(where: { topic(inLine: $0) != nil }) {
+            track.topic = topic(inLine: lines[idx])
+            lines.remove(at: idx)
+        }
+        if let idx = lines.lastIndex(where: { $0.trimmingCharacters(in: .whitespaces).hasPrefix(assigneeMarker) }) {
+            let name = lines[idx].trimmingCharacters(in: .whitespaces).dropFirst(assigneeMarker.count)
+                .trimmingCharacters(in: .whitespaces)
+            track.assignee = name.isEmpty ? nil : name
+            lines.remove(at: idx)
+        }
         return (lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines), track)
     }
 
     static func compose(body: String, track: TrackInfo) -> String {
         let body = body.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !track.isEmpty else { return body }
+        var meta: [String] = []
+        if let assignee = track.assignee?.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces),
+           !assignee.isEmpty { meta.append("\(assigneeMarker) \(assignee)") }
+        if let topic = Topic.normalize(track.topic) { meta.append("\(topicMarker) \(topic)") }
+        if !track.isEmpty { meta.append(trackLine(track)) }
+        guard !meta.isEmpty else { return body }
+        let lines = meta.joined(separator: "\n")
+        return body.isEmpty ? lines : "\(body)\n\n\(lines)"
+    }
+
+    /// "Spotter" for a "🏷 Spotter" line (with or without the emoji's variation selector).
+    private static func topic(inLine line: String) -> String? {
+        var scalars = Substring(line.trimmingCharacters(in: .whitespaces)).unicodeScalars
+        guard scalars.first == topicMarker.unicodeScalars.first else { return nil }
+        scalars.removeFirst()
+        if scalars.first == "\u{FE0F}" { scalars.removeFirst() }
+        return Topic.normalize(String(scalars))
+    }
+
+    private static func trackLine(_ track: TrackInfo) -> String {
         var parts: [String] = []
         if track.hasTime {
             var time = DurationFormat.compact(track.spent)
@@ -58,8 +119,7 @@ enum NotesCodec {
             parts.append(time)
         }
         if track.isNow { parts.append(nowFlag) }
-        let line = "\(marker) " + parts.joined(separator: " · ")
-        return body.isEmpty ? line : "\(body)\n\n\(line)"
+        return "\(marker) " + parts.joined(separator: " · ")
     }
 
     private static func parseLine(_ line: String) -> TrackInfo {
@@ -82,6 +142,34 @@ enum NotesCodec {
         track.spent = parts.first.flatMap(DurationFormat.parse) ?? 0
         if parts.count > 1 { track.estimate = DurationFormat.parse(parts[1]) }
         return track
+    }
+}
+
+/// Topic names, and the `#topic` shortcut typed in a task title.
+enum Topic {
+    /// Trimmed, single-line name without a leading "#"; nil when nothing is left.
+    static func normalize(_ name: String?) -> String? {
+        guard let name else { return nil }
+        var text = name.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
+        while text.hasPrefix("#") { text.removeFirst() }
+        text = text.trimmingCharacters(in: .whitespaces)
+        return text.isEmpty ? nil : text
+    }
+
+    /// Splits "Fix login #Spotter" into the title and its topic. A word counts as a topic when it
+    /// starts with "#" and contains a letter, so "#123" stays in the title.
+    static func extract(from title: String) -> (title: String, topic: String?) {
+        var words: [Substring] = []
+        var topic: String?
+        for word in title.split(separator: " ") {
+            if word.hasPrefix("#"), word.dropFirst().contains(where: \.isLetter) {
+                topic = normalize(String(word))
+            } else {
+                words.append(word)
+            }
+        }
+        guard topic != nil, !words.isEmpty else { return (title, nil) }
+        return (words.joined(separator: " "), topic)
     }
 }
 

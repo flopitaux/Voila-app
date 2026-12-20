@@ -1,13 +1,33 @@
 import Foundation
 import Observation
 
-/// The optional second time zone of the Meetings settings.
+/// The optional second and third time zones of the Meetings settings.
 enum SecondTimeZone {
     static let key = "secondTimeZone"
+    /// Where each extra zone is stored: the second, then the third.
+    static let keys = [key, "thirdTimeZone"]
 
-    /// The zone as stored, for views that don't have the store at hand.
-    static var current: TimeZone? {
-        UserDefaults.standard.string(forKey: key).flatMap(TimeZone.init(identifier:))
+    /// The zones as stored (none, one or two), for views that don't have the store at hand.
+    static var extras: [TimeZone] {
+        keys.compactMap { UserDefaults.standard.string(forKey: $0).flatMap(TimeZone.init(identifier:)) }
+    }
+
+    /// Time zone → country code ("Asia/Kolkata" → "IN"), from the system's own table.
+    static let countries: [String: String] = {
+        guard let table = try? String(contentsOfFile: "/usr/share/zoneinfo/zone.tab", encoding: .utf8) else { return [:] }
+        var result: [String: String] = [:]
+        for line in table.split(separator: "\n") where !line.hasPrefix("#") {
+            let fields = line.split(separator: "\t")
+            if fields.count >= 3 { result[String(fields[2])] = String(fields[0]) }
+        }
+        return result
+    }()
+
+    /// The flag of the zone's country ("🇮🇳"); nil for a zone that belongs to none (UTC).
+    static func flag(_ zone: TimeZone) -> String? {
+        guard let country = countries[zone.identifier], country.count == 2 else { return nil }
+        let scalars = country.unicodeScalars.compactMap { UnicodeScalar(0x1F1E6 + $0.value - 65) }
+        return scalars.count == 2 ? String(String.UnicodeScalarView(scalars)) : nil
     }
 
     /// The zones offered in the menu, west to east.
@@ -24,10 +44,11 @@ enum SecondTimeZone {
         (id.split(separator: "/").last.map(String.init) ?? id).replacingOccurrences(of: "_", with: " ")
     }
 
-    /// "Paris (GMT+1)".
+    /// "🇫🇷 Paris (France Time)": the country's flag, the city and the zone's name.
     static func title(city: String, id: String) -> String {
         guard let zone = TimeZone(identifier: id) else { return city }
-        return "\(city) (\(zone.localizedName(for: .shortGeneric, locale: .current) ?? zone.identifier))"
+        let name = "\(city) (\(zone.localizedName(for: .shortGeneric, locale: .current) ?? zone.identifier))"
+        return flag(zone).map { "\($0) \(name)" } ?? name
     }
 
     /// "CET", "GMT+5:30"…
@@ -57,6 +78,9 @@ enum MeetingStatus: Equatable {
 final class CalendarStore {
     private let api: CalendarAPI
     private let auth: GoogleAuth
+    /// The other Google account, whose events are copied as blocks (Settings ▸ Sync), and its calendar.
+    private let syncAuth: GoogleAuth
+    private let sourceAPI: CalendarAPI
 
     /// How many days after today are loaded, and can be browsed in the Today view.
     static let daysAhead = 14
@@ -109,13 +133,638 @@ final class CalendarStore {
         Task { await refresh() }
     }
 
-    /// A second time zone shown next to the local one (timeline hours, card times); nil for none.
-    private(set) var secondTimeZoneID: String? = UserDefaults.standard.string(forKey: SecondTimeZone.key)
-    var secondTimeZone: TimeZone? { secondTimeZoneID.flatMap(TimeZone.init(identifier:)) }
+    /// The second and third time zones shown next to the local one (timeline hours, card
+    /// times): one id per slot, nil for none.
+    private(set) var extraTimeZoneIDs: [String?] = SecondTimeZone.keys.map { UserDefaults.standard.string(forKey: $0) }
+    var extraTimeZones: [TimeZone] { extraTimeZoneIDs.compactMap { $0.flatMap(TimeZone.init(identifier:)) } }
 
-    func setSecondTimeZone(_ id: String?) {
-        secondTimeZoneID = id
-        UserDefaults.standard.set(id, forKey: SecondTimeZone.key)
+    /// `slot` 0 is the second time zone, 1 the third.
+    func setExtraTimeZone(_ id: String?, slot: Int) {
+        extraTimeZoneIDs[slot] = id
+        UserDefaults.standard.set(id, forKey: SecondTimeZone.keys[slot])
+    }
+
+    // MARK: Colours by type
+
+    /// Whether events are coloured by their sort (travel, break, 1:1…): in Voilà and, with
+    /// the permission to change events, in Google Calendar too. Off until the user turns it on.
+    private(set) var colorsByType = UserDefaults.standard.bool(forKey: "colorMeetingsByType")
+    /// The colour of each sort: an id of `EventColor.all`.
+    private(set) var typeColors: [Meeting.Kind: String] = Dictionary(uniqueKeysWithValues: Meeting.Kind.allCases.map {
+        ($0, UserDefaults.standard.string(forKey: "meetingColor.\($0.rawValue)") ?? $0.defaultColorID)
+    })
+
+    func setColorsByType(_ on: Bool) {
+        colorsByType = on
+        UserDefaults.standard.set(on, forKey: "colorMeetingsByType")
+        // Once on, there are colours of Voilà's to take away when it is turned off again.
+        if on { UserDefaults.standard.set(true, forKey: Self.cleanupKey) }
+        applyTypeColors()
+        Task { await loadLaterMeetings(); await syncColors() }
+    }
+
+    /// Whether an event that already has a colour (picked by hand, or by another tool) takes
+    /// the colour of its sort too. The colour it had is not kept anywhere.
+    private(set) var replacesOwnColors = UserDefaults.standard.bool(forKey: "replaceOwnMeetingColors")
+
+    func setReplacesOwnColors(_ on: Bool) {
+        replacesOwnColors = on
+        UserDefaults.standard.set(on, forKey: "replaceOwnMeetingColors")
+        applyTypeColors()
+        Task { await loadLaterMeetings(); await syncColors() }
+    }
+
+    func setColor(_ colorID: String, for kind: Meeting.Kind) {
+        typeColors[kind] = colorID
+        UserDefaults.standard.set(colorID, forKey: "meetingColor.\(kind.rawValue)")
+        applyTypeColors()
+        Task { await loadLaterMeetings(); await syncColors() }
+    }
+
+    /// The title words of the sorts recognized by their title (Travel, Break, Personal).
+    private(set) var typeWords: [Meeting.Kind: [String]] = Dictionary(uniqueKeysWithValues:
+        Meeting.Kind.allCases.filter { !$0.defaultWords.isEmpty }.map { ($0, $0.words) })
+
+    /// "Lunch, no meeting time; Gym" → ["lunch", "no meeting time", "gym"]. An empty list
+    /// brings the standard words back.
+    func setWords(_ text: String, for kind: Meeting.Kind) {
+        var seen = Set<String>()
+        let words = text.lowercased().components(separatedBy: CharacterSet(charactersIn: ",;\n"))
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && seen.insert($0).inserted }
+        UserDefaults.standard.set(words.isEmpty ? nil : words, forKey: "meetingWords.\(kind.rawValue)")
+        typeWords[kind] = kind.words
+        applyTypeColors()
+        Task { await loadLaterMeetings(); await syncColors() }
+    }
+
+    /// Gives every loaded meeting the colour of its sort, or none when the setting is off.
+    private func applyTypeColors() {
+        func apply(_ list: inout [Meeting]) {
+            for index in list.indices {
+                let shade = colorsByType ? list[index].kind.flatMap { typeColors[$0] } : nil
+                list[index].typeShadeID = shade
+                list[index].typeColorID = shade.flatMap(EventColor.googleID)
+                // An event with no sort (hidden guest list) keeps its colour whatever the setting.
+                list[index].replacesOwnColor = replacesOwnColors && list[index].typeColorID != nil
+            }
+        }
+        apply(&meetings)
+        apply(&laterMeetings)
+    }
+
+    /// How far ahead events are coloured in Google Calendar, from today.
+    static let colorMonthsAhead = 6
+    /// How often the events beyond the days on screen are read again.
+    private static let laterInterval: TimeInterval = 60 * 60
+    private static let cleanupKey = "meetingColorsToRemove"
+
+    /// Events after the days shown in Voilà, up to six months ahead. They are never displayed:
+    /// they are read only to be coloured in Google Calendar.
+    @ObservationIgnored private var laterMeetings: [Meeting] = []
+    @ObservationIgnored private var laterLoadedAt: Date?
+
+    /// Reads the later events once an hour, and only while there are colours to set or remove.
+    private func loadLaterMeetings() async {
+        guard auth.isSignedIn, auth.hasReplyAccess,
+              colorsByType || UserDefaults.standard.bool(forKey: Self.cleanupKey) else { return }
+        if let laterLoadedAt, Date().timeIntervalSince(laterLoadedAt) < Self.laterInterval { return }
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: .now)
+        guard let from = cal.date(byAdding: .day, value: Self.daysAhead + 1, to: today),
+              let to = cal.date(byAdding: .month, value: Self.colorMonthsAhead, to: today),
+              let events = try? await api.events(from: from, to: to) else { return }
+        // An event that began earlier is already among the days on screen.
+        laterMeetings = events.compactMap(Meeting.init).filter { $0.start >= from }
+        laterLoadedAt = .now
+        applyTypeColors()
+    }
+
+    /// Where the colouring of Google Calendar stands, for the Colors settings.
+    enum ColorSync: Equatable {
+        case idle
+        /// Writing colours: `done` of `total` changes made (a recurring meeting counts once).
+        case running(done: Int, total: Int)
+        /// Stopped before the end (offline, or Google asked to slow down); the next refresh carries on.
+        case paused(left: Int)
+        case upToDate(Date)
+    }
+    private(set) var colorSync: ColorSync = .idle
+
+    /// Event and series ids → the colour written to them since launch ("" when it was removed),
+    /// so nothing is written twice when Google doesn't show the change on an occurrence.
+    @ObservationIgnored private var colorWrites: [String: String] = [:]
+    @ObservationIgnored private var isSyncingColors = false
+
+    /// Brings Google Calendar in line with the colours by type: sets the colour of events that
+    /// have none, updates the ones Voilà coloured earlier, and removes those when the setting
+    /// is off. An event whose colour was picked by hand is never touched.
+    private func syncColors() async {
+        guard auth.isSignedIn, auth.hasReplyAccess, hasLoaded, !isSyncingColors else { return }
+        isSyncingColors = true
+        defer { isSyncingColors = false }
+
+        var writes: [(id: String, color: String?)] = []
+        // The days of this week that are over are loaded too, but the past is never recoloured.
+        let today = Calendar.current.startOfDay(for: .now)
+        let mine = (meetings + laterMeetings).filter { !$0.hasOwnColor && $0.start >= today }
+        for group in Dictionary(grouping: mine, by: { $0.seriesID ?? $0.id }).values {
+            var pending = group.filter { $0.colorID != $0.typeColorID }
+            guard !pending.isEmpty else { continue }
+            // A recurring meeting is coloured once, as a whole, with the colour most of its
+            // occurrences call for; an odd one out (a guest added that day) gets its own.
+            if let series = group[0].seriesID {
+                let common = Dictionary(grouping: group, by: { $0.typeColorID ?? "" })
+                    .max { ($0.value.count, $0.key) < ($1.value.count, $1.key) }?.key ?? ""
+                if colorWrites[series] != common, pending.contains(where: { ($0.typeColorID ?? "") == common }) {
+                    writes.append((series, common.isEmpty ? nil : common))
+                    pending.removeAll { ($0.typeColorID ?? "") == common }
+                }
+            }
+            for meeting in pending where colorWrites[meeting.id] != (meeting.typeColorID ?? "") {
+                writes.append((meeting.id, meeting.typeColorID))
+            }
+        }
+
+        for (done, write) in writes.enumerated() {
+            colorSync = .running(done: done, total: writes.count)
+            do {
+                try await api.setColor(eventID: write.id, colorID: write.color)
+            } catch let error as CalendarError where error.isMissingScope {
+                auth.setReplyAccess(false)
+                colorSync = .idle
+                return
+            } catch let error as CalendarError where !error.isTransient {
+                colorWrites[write.id] = write.color ?? ""   // this event can't be changed: don't ask again
+                continue
+            } catch {
+                colorSync = .paused(left: writes.count - done)   // offline or throttled: the next refresh carries on
+                return
+            }
+            colorWrites[write.id] = write.color ?? ""
+            func note(_ list: inout [Meeting]) {
+                for index in list.indices
+                where (list[index].id == write.id || list[index].seriesID == write.id) && !list[index].hasOwnColor {
+                    list[index].colorID = write.color
+                    list[index].autoColorID = write.color
+                }
+            }
+            note(&meetings)
+            note(&laterMeetings)
+        }
+        colorSync = .upToDate(.now)
+        // Everything Voilà coloured has been put back: nothing more to read ahead for.
+        if !colorsByType, laterLoadedAt != nil {
+            UserDefaults.standard.set(false, forKey: Self.cleanupKey)
+            laterMeetings = []
+            laterLoadedAt = nil   // turned on again, they are read afresh
+        }
+    }
+
+    // MARK: Checks
+
+    /// Which checks run on upcoming meetings (Settings ▸ Checks).
+    private(set) var checks = CheckSettings.load()
+    /// The issues the user said to ignore, by issue id.
+    private(set) var ignoredIssues = Set(UserDefaults.standard.stringArray(forKey: "ignoredIssues") ?? [])
+
+    func setChecks(_ settings: CheckSettings) {
+        checks = settings
+        settings.save()
+    }
+
+    func ignore(_ issue: MeetingIssue) {
+        ignoredIssues.insert(issue.id)
+        UserDefaults.standard.set(Array(ignoredIssues), forKey: "ignoredIssues")
+    }
+
+    func clearIgnoredIssues() {
+        ignoredIssues = []
+        UserDefaults.standard.removeObject(forKey: "ignoredIssues")
+    }
+
+    /// What is worth a look among the meetings the Today view lists, soonest first.
+    func issues(now: Date = .now) -> [MeetingIssue] {
+        MeetingChecks.issues(in: meetings.filter { shows($0.myResponse) }, settings: checks, ignored: ignoredIssues,
+                             now: now, inHours: isInWorkingHours)
+    }
+
+    // MARK: Insights
+
+    @ObservationIgnored private var insightsCache: (at: Date, meetings: [Meeting])?
+
+    /// The user's own address, as their calendar names it.
+    var ownEmail: String? {
+        api.calendarName?.lowercased() ?? meetings.lazy.flatMap(\.attendees).first(where: \.isSelf)?.email?.lowercased()
+    }
+
+    /// Where this week and the last went, and the 1:1s of the last three months and the coming
+    /// one. The calendar is read in pieces, nearest first; `update` gets the picture after each.
+    func loadInsights(team: [Insights.Member], update: (Insights) -> Void) async {
+        let now = Date()
+        if isSample {
+            var all = meetings
+            // Sample 1:1s around today, so the demo has a history to show.
+            func oneOnOne(_ name: String, _ address: String, days: Int) -> Meeting {
+                let start = now.addingTimeInterval(Double(days) * 86_400)
+                return Meeting(id: "o-\(address)\(days)", title: "1:1 with \(name.split(separator: " ")[0])", start: start,
+                               end: start.addingTimeInterval(1800), topics: "", location: nil, organizer: name,
+                               attendees: [Meeting.Attendee(name: "You", response: .accepted, isSelf: true, email: "you@acme.com"),
+                                           Meeting.Attendee(name: name, response: .accepted, isSelf: false, email: "\(address)@acme.com")],
+                               myResponse: .accepted, link: nil, attachments: [], calendarURL: nil, audience: .inside)
+            }
+            all += [oneOnOne("Sarah Lin", "sarah.lin", days: -7), oneOnOne("Maya Cohen", "maya.cohen", days: -10),
+                    oneOnOne("Maya Cohen", "maya.cohen", days: 4), oneOnOne("Noah Kim", "noah.kim", days: -30),
+                    oneOnOne("Arjun Patel", "arjun.patel", days: -40), oneOnOne("Arjun Patel", "arjun.patel", days: -26)]
+            update(Insights.make(from: all, team: team, colors: typeColors, now: now))
+            return
+        }
+        if let cache = insightsCache, now.timeIntervalSince(cache.at) < 600 {
+            update(Insights.make(from: cache.meetings, team: team, colors: typeColors, now: now))
+            return
+        }
+        // What is already loaded shows at once: this week, without last week to compare to.
+        update(Insights.make(from: meetings, team: team, colors: typeColors, now: now, loaded: 0, readBack: 0))
+        guard auth.isSignedIn, auth.hasCalendarAccess else { return }
+        let cal = Calendar.current
+        let weekStart = cal.dateInterval(of: .weekOfYear, for: now)?.start ?? cal.startOfDay(for: now)
+        func day(_ offset: Int) -> Date { cal.date(byAdding: .day, value: offset, to: weekStart) ?? weekStart }
+        // This week and the last, then the coming month, then back in time: four months, so the
+        // last 60 days have 60 days before them to compare with.
+        let reach = [7, 7, 37, 67, 97, 127]
+        let pieces = [(day(-7), day(7)), (day(7), day(37)), (day(-37), day(-7)), (day(-67), day(-37)), (day(-97), day(-67)),
+                      (day(-127), day(-97))]
+        var read: [String: Meeting] = [:]
+        for (index, piece) in pieces.enumerated() {
+            guard let events = try? await api.events(from: piece.0, to: piece.1) else { continue }
+            for meeting in events.compactMap({ Meeting($0) }) { read[meeting.occurrenceKey] = meeting }
+            let done = index == pieces.count - 1
+            if done { insightsCache = (now, Array(read.values)) }
+            update(Insights.make(from: Array(read.values), team: team, colors: typeColors, now: now,
+                                 loaded: done ? 1 : Double(index + 1) / Double(pieces.count), readBack: reach[index]))
+        }
+    }
+
+    // MARK: Sync from another account
+
+    /// Whether and how the other account's events are copied (Settings ▸ Sync).
+    private(set) var sync = SyncSettings.load()
+    /// The other account's address, once its calendar has been read.
+    private(set) var syncAccountName = UserDefaults.standard.string(forKey: "syncAccountName")
+    /// What the last pass did, for the Sync settings.
+    enum SyncState: Equatable {
+        case idle
+        case running
+        case upToDate(Date, blocks: Int)
+        case failed(String)
+    }
+    private(set) var syncState: SyncState = .idle
+    @ObservationIgnored private var isSyncingCopies = false
+    /// Sample events of the "other account", for a demo.
+    @ObservationIgnored private var sampleSource: [Meeting] = []
+    @ObservationIgnored private var sampleBlocks: [Meeting] = []
+    private static let syncCleanupKey = "syncBlocksToRemove"
+
+    func setSync(_ settings: SyncSettings) {
+        guard settings != sync else { return }
+        sync = settings
+        settings.save()
+        // Once on, there are copied blocks to take away when it is turned off again.
+        if settings.isOn { UserDefaults.standard.set(true, forKey: Self.syncCleanupKey) }
+        Task {
+            // A pass already under way works from the old settings: let it end, then apply these.
+            while isSyncingCopies { try? await Task.sleep(for: .milliseconds(300)) }
+            await syncCopies()
+        }
+    }
+
+    /// Copies now, after the other account was connected.
+    func syncNow() { Task { await syncCopies() } }
+
+    /// Removes the upcoming copied blocks, before the other account is disconnected.
+    func stopSync() async {
+        var off = sync
+        off.isOn = false
+        sync = off
+        off.save()
+        while isSyncingCopies { try? await Task.sleep(for: .milliseconds(300)) }
+        await syncCopies()
+        syncAccountName = nil
+        UserDefaults.standard.removeObject(forKey: "syncAccountName")
+        syncState = .idle
+    }
+
+    /// Whether an event touches the working hours of a working day (Settings ▸ Focus).
+    private func isInWorkingHours(_ event: Meeting) -> Bool {
+        let cal = Calendar.current
+        var day = cal.startOfDay(for: event.start)
+        while day < event.end {
+            if focus.weekdays.contains(cal.component(.weekday, from: day)) {
+                if event.isAllDay { return true }
+                let opens = day.addingTimeInterval(TimeInterval(focus.dayStart * 60))
+                let closes = day.addingTimeInterval(TimeInterval(focus.dayEnd * 60))
+                if event.start < closes, event.end > opens { return true }
+            }
+            guard let next = cal.date(byAdding: .day, value: 1, to: day) else { break }
+            day = next
+        }
+        return false
+    }
+
+    /// Makes the user's calendar hold one block for each upcoming event of the other account:
+    /// creates the missing ones, moves those whose event moved, removes those whose event is
+    /// gone. Only blocks Voilà made, that haven't begun and that the user hasn't changed, are
+    /// ever touched; and nothing is removed when the other calendar can't be read.
+    private func syncCopies() async {
+        guard hasLoaded, !isSyncingCopies, isSample || (auth.isSignedIn && auth.hasReplyAccess) else { return }
+        let cleaning = !sync.isOn && UserDefaults.standard.bool(forKey: Self.syncCleanupKey)
+        guard sync.isOn || cleaning else { return }
+        guard isSample || !sync.isOn || syncAuth.isSignedIn else { return }
+        isSyncingCopies = true
+        defer { isSyncingCopies = false }
+        syncState = .running
+
+        let cal = Calendar.current
+        let now = Date()
+        let today = cal.startOfDay(for: now)
+        let wantedEnd = cal.date(byAdding: .weekOfYear, value: sync.weeksAhead, to: today) ?? today
+        let furthest = cal.date(byAdding: .weekOfYear, value: SyncSettings.maxWeeksAhead + 1, to: today) ?? today
+        do {
+            // The other account's upcoming events that keep you busy.
+            var source: [Meeting] = []
+            if sync.isOn {
+                if isSample {
+                    source = sampleSource
+                } else {
+                    let events = try await sourceAPI.events(from: now, to: wantedEnd)
+                    source = events.compactMap { Meeting($0) }
+                    if sync.allDay != .none { source += events.compactMap { Meeting($0, allDay: true) } }
+                    if let name = sourceAPI.calendarName, name != syncAccountName {
+                        syncAccountName = name
+                        UserDefaults.standard.set(name, forKey: "syncAccountName")
+                    }
+                    // The same account twice would copy the calendar onto itself, block after block.
+                    if let mine = api.calendarName, mine == sourceAPI.calendarName {
+                        syncState = .failed("That is the account Voilà already uses. Connect a different one.")
+                        return
+                    }
+                }
+                // An event that already invites this account is on this calendar as itself: a block
+                // on top of it would only double it. (A block made for one earlier is removed below,
+                // like any block whose event is gone.)
+                let mine = ownEmail
+                // A free all-day event (a birthday) is copied, still free, only when all of them are.
+                source = source.filter { event in
+                    mine == nil || !event.attendees.contains { $0.email?.lowercased() == mine }
+                }
+                source = source.filter {
+                    !$0.isDeclined && (!$0.isFree || ($0.isAllDay && sync.allDay == .all))
+                        && $0.end > now && $0.start < wantedEnd
+                        && $0.syncMarker == nil && $0.focusMarker == nil
+                        && (sync.allHours || isInWorkingHours($0))
+                }
+            }
+            // The blocks already on the user's calendar, however far ahead.
+            var blocks = isSample ? sampleBlocks
+                : try await api.events(from: today, to: furthest, privateProperty: "\(GEvent.syncFlag)=1")
+                    .compactMap { Meeting($0) ?? Meeting($0, allDay: true) }
+            blocks = blocks.filter { $0.syncMarker != nil }
+
+            func remember(_ old: Meeting?, _ new: Meeting?) {
+                if let old {
+                    meetings.removeAll { $0.occurrenceKey == old.occurrenceKey }
+                    sampleBlocks.removeAll { $0.occurrenceKey == old.occurrenceKey }
+                }
+                guard let new else { return }
+                if isSample { sampleBlocks.append(new) }
+                // All-day blocks live on Google Calendar only: Voilà's day shows timed events.
+                if new.start < loadedEnd, !new.isAllDay { meetings.append(new) }
+            }
+            func sample(_ event: Meeting, _ title: String) -> Meeting {
+                var block = Meeting(id: "sync-\(event.id)", title: title, start: event.start, end: event.end, topics: "",
+                                    location: nil, organizer: "You", attendees: [], myResponse: .accepted, link: nil,
+                                    attachments: [], calendarURL: nil)
+                block.syncMarker = Meeting.syncMarker(source: event.id, start: event.start, end: event.end, title: title)
+                block.syncVisibility = sync.visibility.google
+                return block
+            }
+            let visibility = sync.visibility.google
+            func wanted(_ event: Meeting, _ title: String) -> CalendarAPI.SyncBlock {
+                .init(source: event.id, title: title, start: event.start, end: event.end, isAllDay: event.isAllDay,
+                      isFree: event.isFree, visibility: visibility)
+            }
+
+            var changed = false
+            var kept = 0
+            var handled = Set<String>()
+            for event in source {
+                let title = sync.title(for: event)
+                let existing = blocks.filter { $0.syncSource == event.id }
+                handled.insert(event.id)
+                guard let block = existing.first else {
+                    let made = isSample ? sample(event, title)
+                        : (event.isAllDay ? Meeting(try await api.createSyncBlock(wanted(event, title)), allDay: true)
+                                          : Meeting(try await api.createSyncBlock(wanted(event, title))))
+                    remember(nil, made)
+                    changed = true
+                    kept += 1
+                    continue
+                }
+                kept += 1
+                // One the user changed by hand is theirs; one that is right needs nothing.
+                guard block.isOwnSyncBlock(for: event.id), block.start > now,
+                      block.start != event.start || block.end != event.end || block.title != title
+                        || block.isAllDay != event.isAllDay || block.isFree != event.isFree
+                        || (block.syncVisibility ?? "default") != visibility else { continue }
+                let changedBlock = try await isSample ? nil : api.updateSyncBlock(eventID: block.id, wanted(event, title))
+                let moved = changedBlock.flatMap { event.isAllDay ? Meeting($0, allDay: true) : Meeting($0) }
+                    ?? (isSample ? sample(event, title) : nil)
+                remember(block, moved)
+                changed = true
+            }
+            // Blocks whose event is gone, declined, or past the look-ahead. With Sync turned off,
+            // every upcoming block goes, those the user moved or renamed included.
+            for block in blocks {
+                guard let origin = block.syncSource, !handled.contains(origin),
+                      block.isOwnSyncBlock(for: origin) || !sync.isOn, block.start > now else { continue }
+                if !isSample {
+                    do { try await api.deleteEvent(eventID: block.id) }
+                    catch let error as CalendarError where error.status == 404 || error.status == 410 {}   // already gone
+                }
+                remember(block, nil)
+                changed = true
+            }
+            if !sync.isOn { UserDefaults.standard.set(false, forKey: Self.syncCleanupKey) }
+            syncState = sync.isOn ? .upToDate(.now, blocks: kept) : .idle
+            if changed {
+                meetings.sort { $0.start < $1.start }
+                applyTypeColors()
+                onChange?()
+            }
+        } catch let error as CalendarError where error.isMissingScope {
+            syncState = .failed("Voilà doesn't have the permission it needs. Connect the account again.")
+        } catch AuthError.notSignedIn {
+            syncState = .failed("The other account was disconnected. Connect it again.")
+        } catch {
+            if error is CancellationError || error is URLError { syncState = .idle; return }   // offline: next time
+            syncState = .failed(error.localizedDescription)
+        }
+    }
+
+    // MARK: Focus time
+
+    /// When and where Voilà holds free time with focus blocks (Settings ▸ Focus).
+    private(set) var focus = FocusSettings.load()
+    /// The free time of this week and the next, and the blocks Voilà means to have.
+    private(set) var focusPlan = FocusPlanner.Plan()
+    /// Sample data: focus blocks are kept in memory, nothing is sent to Google.
+    @ObservationIgnored private var isSample = false
+    @ObservationIgnored private var isSyncingFocus = false
+
+    func setFocus(_ settings: FocusSettings) {
+        guard settings != focus else { return }
+        focus = settings
+        settings.save()
+        // Once on, there are blocks of Voilà's to take away when it is turned off again.
+        if settings.isOn { UserDefaults.standard.set(true, forKey: Self.focusCleanupKey) }
+        Task { await syncFocus() }
+    }
+
+    /// How many blocks of Voilà's are ahead.
+    private(set) var focusBlocksAhead = 0
+
+    private static let focusCleanupKey = "focusBlocksToRemove"
+    /// How often the events beyond the days on screen are read again for the focus blocks.
+    private static let focusLaterInterval: TimeInterval = 15 * 60
+    /// Events after the days shown in Voilà, up to the furthest the focus setting reaches. Never
+    /// displayed: they tell where the later weeks are free, and hold Voilà's blocks there.
+    @ObservationIgnored private var focusLater: [Meeting] = []
+    @ObservationIgnored private var focusLaterAt: Date?
+
+    /// The end of the weeks read for the focus blocks.
+    private var focusEnd: Date {
+        let cal = Calendar.current
+        let week = cal.dateInterval(of: .weekOfYear, for: .now)?.start ?? cal.startOfDay(for: .now)
+        return max(loadedEnd, cal.date(byAdding: .weekOfYear, value: FocusSettings.maxWeeksAhead, to: week) ?? loadedEnd)
+    }
+
+    /// Reads the later weeks every 15 minutes, and only while there are blocks to keep or remove.
+    private func loadFocusLater() async {
+        guard !isSample, focus.isOn || UserDefaults.standard.bool(forKey: Self.focusCleanupKey) else { return }
+        if let focusLaterAt, Date().timeIntervalSince(focusLaterAt) < Self.focusLaterInterval { return }
+        let from = loadedEnd
+        guard let events = try? await api.events(from: from, to: focusEnd) else { return }
+        focusLater = events.compactMap(Meeting.init).filter { $0.start >= from }
+        focusLaterAt = .now
+    }
+
+    /// The end of the loaded days.
+    private var loadedEnd: Date {
+        let cal = Calendar.current
+        return cal.date(byAdding: .day, value: Self.daysAhead + 1, to: cal.startOfDay(for: .now)) ?? .now
+    }
+
+    private struct FocusChanges {
+        var remove: [Meeting] = []
+        var move: [(block: Meeting, to: DateInterval)] = []
+        var create: [DateInterval] = []
+        var isEmpty: Bool { remove.isEmpty && move.isEmpty && create.isEmpty }
+    }
+
+    /// Compares the blocks Voilà should have with the ones it has. Only its own blocks that
+    /// haven't begun and that the user hasn't changed are ever moved or removed.
+    private func focusChanges(now: Date) -> FocusChanges {
+        // Without the later weeks (not read yet, or offline), only the loaded days are judged.
+        let all = meetings + focusLater
+        focusPlan = FocusPlanner.plan(meetings: all, settings: focus, now: now,
+                                      until: focusLaterAt == nil ? loadedEnd : focusEnd)
+        var wanted = focus.isOn ? focusPlan.blocks : []
+        var changes = FocusChanges()
+        var loose: [Meeting] = []
+        for block in all where block.isOwnFocusBlock && block.start > now {
+            // Same slot and title: nothing to do.
+            if block.title == focus.title, let index = wanted.firstIndex(where: { $0.start == block.start && $0.end == block.end }) {
+                wanted.remove(at: index)
+            } else {
+                loose.append(block)
+            }
+        }
+        for block in loose {
+            if let index = wanted.firstIndex(where: { $0.start < block.end && block.start < $0.end }) {
+                changes.move.append((block, wanted.remove(at: index)))
+            } else {
+                changes.remove.append(block)
+            }
+        }
+        changes.create = wanted
+        return changes
+    }
+
+    /// Brings the focus blocks in line with the plan: in Google Calendar, or in memory only
+    /// for the sample data.
+    private func syncFocus() async {
+        guard hasLoaded, !isSyncingFocus, isSample || (auth.isSignedIn && auth.hasReplyAccess) else { return }
+        isSyncingFocus = true
+        defer {
+            isSyncingFocus = false
+            focusBlocksAhead = (meetings + focusLater).filter { $0.focusMarker != nil && $0.end > .now }.count
+        }
+        await loadFocusLater()
+        let changes = focusChanges(now: .now)
+        let title = focus.title
+        let shownUntil = loadedEnd
+        var failed = false
+
+        func drop(_ block: Meeting) {
+            meetings.removeAll { $0.occurrenceKey == block.occurrenceKey }
+            focusLater.removeAll { $0.occurrenceKey == block.occurrenceKey }
+        }
+        // A block past the days on screen is kept aside: it is not for the Today view.
+        func add(_ meeting: Meeting) {
+            if meeting.start >= shownUntil { focusLater.append(meeting) } else { meetings.append(meeting) }
+        }
+        func sample(_ slot: DateInterval) -> Meeting {
+            var block = Meeting(id: "focus-\(Int(slot.start.timeIntervalSince1970))", title: title, start: slot.start, end: slot.end,
+                                topics: "", location: nil, organizer: "You", attendees: [], myResponse: .accepted,
+                                link: nil, attachments: [], calendarURL: nil)
+            block.focusMarker = Meeting.focusMarker(start: slot.start, end: slot.end, title: title)
+            return block
+        }
+        do {
+            for block in changes.remove {
+                if !isSample {
+                    do { try await api.deleteEvent(eventID: block.id) }
+                    catch let error as CalendarError where error.status == 404 || error.status == 410 {}   // already gone
+                }
+                drop(block)
+            }
+            for (block, slot) in changes.move {
+                let moved = isSample ? sample(slot)
+                    : Meeting(try await api.moveFocusBlock(eventID: block.id, title: title, start: slot.start, end: slot.end))
+                drop(block)
+                if let moved { add(moved) }
+            }
+            for slot in changes.create {
+                let made = isSample ? sample(slot)
+                    : Meeting(try await api.createFocusBlock(title: title, start: slot.start, end: slot.end))
+                if let made { add(made) }
+            }
+        } catch let error as CalendarError where error.isMissingScope {
+            auth.setReplyAccess(false)
+            failed = true
+        } catch {
+            failed = true   // offline, throttled or refused: what was done stays, the next refresh carries on
+        }
+        // Turned off and every block of Voilà's is gone: nothing more to read ahead for.
+        if !focus.isOn, !failed, isSample || focusLaterAt != nil {
+            UserDefaults.standard.set(false, forKey: Self.focusCleanupKey)
+            focusLater = []
+            focusLaterAt = nil
+        }
+        guard !changes.isEmpty else { return }
+        meetings.sort { $0.start < $1.start }
+        applyTypeColors()
+        onChange?()
     }
 
     func shows(_ response: Meeting.Response) -> Bool {
@@ -137,9 +786,11 @@ final class CalendarStore {
     /// How long after its start a meeting is still announced (app launched or Mac woken late).
     static let announceWindow: TimeInterval = 5 * 60
 
-    init(auth: GoogleAuth) {
+    init(auth: GoogleAuth, syncAuth: GoogleAuth) {
         self.auth = auth
+        self.syncAuth = syncAuth
         api = CalendarAPI(auth: auth)
+        sourceAPI = CalendarAPI(auth: syncAuth)
     }
 
     // MARK: - Derived
@@ -236,13 +887,18 @@ final class CalendarStore {
     func refresh() async {
         guard auth.isSignedIn, auth.hasCalendarAccess else { return }
         let cal = Calendar.current
-        let from = cal.startOfDay(for: .now)
-        guard let to = cal.date(byAdding: .day, value: Self.daysAhead + 1, to: from) else { return }
+        let today = cal.startOfDay(for: .now)
+        // From the start of the week, not of today: the week's free time counts its past days.
+        let from = min(today, cal.dateInterval(of: .weekOfYear, for: today)?.start ?? today)
+        guard let to = cal.date(byAdding: .day, value: Self.daysAhead + 1, to: today) else { return }
         do {
             meetings = Self.mergingPrep(try await api.events(from: from, to: to).compactMap(Meeting.init))
+            applyTypeColors()
             hasLoaded = true
             errorMessage = nil
             onChange?()
+            // Copied blocks first: the focus planning must see them as busy time.
+            Task { await syncCopies(); await syncFocus(); await loadLaterMeetings(); await syncColors() }
         } catch let error as CalendarError where error.isMissingScope {
             auth.setCalendarAccess(false)
             reset()
@@ -292,6 +948,15 @@ final class CalendarStore {
         errorMessage = nil
         announced = []
         started = []
+        colorWrites = [:]
+        colorSync = .idle
+        insightsCache = nil
+        syncState = .idle
+        focusLater = []
+        focusLaterAt = nil
+        focusBlocksAhead = 0
+        laterMeetings = []
+        laterLoadedAt = nil
     }
 
     #if DEBUG
@@ -300,7 +965,7 @@ final class CalendarStore {
         let now = Date()
         func at(_ minutes: Double) -> Date { now.addingTimeInterval(minutes * 60) }
         func people(_ list: [(String, Meeting.Response)]) -> [Meeting.Attendee] {
-            [Meeting.Attendee(name: "You", response: .accepted, isSelf: true)]
+            [Meeting.Attendee(name: "You", response: .accepted, isSelf: true, email: "you@acme.com")]
                 + list.map {
                     // "Chloé Martin" → chloe.martin@acme.com, so the sample directory has her title.
                     let local = $0.0.lowercased().folding(options: .diacriticInsensitive, locale: nil)
@@ -356,6 +1021,12 @@ final class CalendarStore {
                     myResponse: .accepted,
                     link: MeetingLink(url: URL(string: "https://meet.google.com/abc-defg-hij")!, service: .meet),
                     attachments: [], calendarURL: nil, audience: .inside),
+            Meeting(id: "t5", title: "Lunch", start: next(12.5), end: next(13.25), topics: "", location: nil,
+                    organizer: "You", attendees: [], myResponse: .accepted, link: nil, attachments: [], calendarURL: nil),
+            Meeting(id: "t6", title: "Train to Lyon", start: next(18.5), end: next(20.5), topics: "", location: "Gare de Lyon",
+                    organizer: "You", attendees: [], myResponse: .accepted, link: nil, attachments: [], calendarURL: nil),
+            Meeting(id: "t7", title: "Write the Q4 memo", start: next(13.5), end: next(14.5), topics: "", location: nil,
+                    organizer: "You", attendees: [], myResponse: .accepted, link: nil, attachments: [], calendarURL: nil),
             Meeting(id: "t2", title: "Design review: onboarding", start: next(11), end: next(11.75), topics: "", location: "Paris – Salle Monet",
                     organizer: "Chloé Martin", attendees: people([("Chloé Martin", .accepted), ("Diego Alvarez", .accepted)]),
                     myResponse: .tentative, link: nil, attachments: [], calendarURL: nil, audience: .inside),
@@ -382,12 +1053,57 @@ final class CalendarStore {
                 meetings[m].attendees[a].domain = meetings[m].externalDomains.first ?? "northwind.com"
             }
         }
+        // The weekly sync repeats; the others are one-off.
+        if let index = meetings.firstIndex(where: { $0.id == "t1" }) { meetings[index].seriesID = "t1-series" }
         // A few events with a colour of their own, as set in Google Calendar.
         for (id, color) in ["m3": "11", "m5": "2", "t2": "5", "t3": "3"] {
             if let index = meetings.firstIndex(where: { $0.id == id }) { meetings[index].colorID = color }
         }
         meetings = Self.mergingPrep(meetings).sorted { $0.start < $1.start }
+        // Typed, clickable attachments on the meeting the demo card shows.
+        if let index = meetings.firstIndex(where: { $0.id == "m2" }) {
+            func file(_ title: String, _ kind: Meeting.File.Kind, _ path: String) -> Meeting.File {
+                Meeting.File(title: title, url: URL(string: "https://docs.google.com/\(path)/d/demo"), kind: kind)
+            }
+            // The links a description carries, read the way a real one is.
+            meetings[index].links = MeetingText.links(inHTML: "Notes: <a href=\"https://docs.google.com/document/d/1AbC/edit\">Rolling Meeting Notes</a> · <a href=\"https://acme.atlassian.net/jira/boards/42\">CCB board</a> · see https://acme.com/roadmap/q4 and <a href=\"https://acme.com/x?a=1&amp;b=2\">here</a>")
+            meetings[index].files = [file("Q4 strategy memo", .document, "document"), file("Roadmap – draft v3", .slides, "presentation"),
+                                     file("Launch metrics", .sheet, "spreadsheets"),
+                                     Meeting.File(title: "Analyst report.pdf", url: URL(string: "https://drive.google.com/file/d/demo"), kind: .pdf)]
+        }
+        isSample = true
         hasLoaded = true
+        // Two events of a sample "other account", copied as blocks when Sync is on in the demo.
+        sampleSource = [
+            Meeting(id: "s1", title: "School pickup", start: next(16), end: next(16.5), topics: "", location: nil,
+                    organizer: "You", attendees: [], myResponse: .accepted, link: nil, attachments: [], calendarURL: nil),
+            Meeting(id: "s2", title: "Dentist", start: next(8), end: next(8.75), topics: "", location: nil,
+                    organizer: "You", attendees: [], myResponse: .accepted, link: nil, attachments: [], calendarURL: nil),
+            // Invites the main account too: already on this calendar, so never copied.
+            Meeting(id: "s3", title: "Dinner with Sam", start: next(19), end: next(21), topics: "", location: nil,
+                    organizer: "You",
+                    attendees: [Meeting.Attendee(name: "You", response: .accepted, isSelf: false, email: "you@acme.com")],
+                    myResponse: .accepted, link: nil, attachments: [], calendarURL: nil),
+        ]
+        if sync.isOn {
+            syncAccountName = "you@example.com"
+            // Through the real pass, so a demo exercises the same rules as a real calendar.
+            Task { await syncCopies() }
+        }
+        // The focus blocks the sample days call for, straight away (no network in a demo).
+        let changes = focusChanges(now: now)
+        for slot in changes.create {
+            var block = Meeting(id: "focus-\(Int(slot.start.timeIntervalSince1970))", title: focus.title, start: slot.start, end: slot.end,
+                                topics: "", location: nil, organizer: "You", attendees: [], myResponse: .accepted,
+                                link: nil, attachments: [], calendarURL: nil)
+            block.focusMarker = Meeting.focusMarker(start: slot.start, end: slot.end, title: focus.title)
+            meetings.append(block)
+        }
+        focusBlocksAhead = changes.create.count
+        meetings.sort { $0.start < $1.start }
+        applyTypeColors()
+        // VOILA_DEMO_SETTINGS=colors shows the Colors settings in the middle of a colouring.
+        if ProcessInfo.processInfo.environment["VOILA_DEMO_SETTINGS"] == "colors" { colorSync = .running(done: 120, total: 340) }
     }
     #endif
 }

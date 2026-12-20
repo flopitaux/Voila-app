@@ -6,6 +6,12 @@ struct TaskRow: View {
     var depth: Int
     /// Position in its section: cards alternate between a soft blue and a soft sage tint.
     var index: Int = 0
+    /// Off under a topic sub-header, where the chip would repeat the header.
+    var showsTopic = true
+    /// Off in the Assigned list, where the person's name already heads the rows.
+    var showsAssignee = true
+    /// Lines the title may take: one in the panel, more in the Tasks window.
+    var titleLines = 1
 
     @State private var hovering = false
     @State private var checking = false
@@ -48,14 +54,14 @@ struct TaskRow: View {
                         .onExitCommand { editing = false }
                         .onChange(of: editorFocused) { if !editorFocused { commitEdit() } }
                 } else {
-                    // Click the title to set the estimate, due date or rename in a popover.
+                    // A click anywhere on the card opens the editor (see the card's tap below).
                     Text(task.displayTitle)
-                        .lineLimit(1)
+                        .lineLimit(titleLines)
+                        .multilineTextAlignment(.leading)
                         .truncationMode(.tail)
                         .strikethrough(checking, color: .secondary)
                         .foregroundStyle(checking ? .secondary : .primary)
-                        .underline(titleHovering && !checking, color: .secondary.opacity(0.5))
-                        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { titleWidth = $0 }
+                                                .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { titleWidth = $0 }
                         .background(alignment: .leading) {
                             // Invisible full-width copy to know whether the visible title is cut off.
                             Text(task.displayTitle)
@@ -63,10 +69,7 @@ struct TaskRow: View {
                                 .hidden()
                                 .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { fullTitleWidth = $0 }
                         }
-                        .contentShape(Rectangle())
-                        .onTapGesture { showQuickEdit = true; showFullTitle = false }
                         .onHover { titleHovering = $0 }
-                        .pointerStyle(.link)
                         .task(id: titleHovering) {
                             // macOS tooltips don't show while Voilà isn't the active app, so cut-off
                             // titles get their own bubble after a short hover.
@@ -76,10 +79,6 @@ struct TaskRow: View {
                             } else {
                                 withAnimation(.easeOut(duration: 0.1)) { showFullTitle = false }
                             }
-                        }
-                        .popover(isPresented: $showQuickEdit, arrowEdge: .bottom) {
-                            TaskQuickEdit(task: task) { showQuickEdit = false }
-                                .environment(model)
                         }
                 }
             }
@@ -110,6 +109,26 @@ struct TaskRow: View {
                 .shadow(color: .black.opacity(isLater ? 0 : 0.18), radius: 3, y: 1)
         }
         .contentShape(Rectangle())
+        // The whole card opens the editor; its buttons (start, done, move) keep their own clicks.
+        .onTapGesture {
+            guard !editing else { return }
+            showQuickEdit = true
+            showFullTitle = false
+        }
+        .pointerStyle(.link)
+        .popover(isPresented: $showQuickEdit, arrowEdge: .bottom) {
+            TaskQuickEdit(task: task) { showQuickEdit = false }
+                .environment(model)
+        }
+        #if DEBUG
+        // VOILA_DEMO_EDIT=<task id> opens that task's editor, for screenshots.
+        .task {
+            if ProcessInfo.processInfo.environment["VOILA_DEMO_EDIT"] == task.id {
+                try? await Task.sleep(for: .seconds(1))
+                showQuickEdit = true
+            }
+        }
+        #endif
         // Hover actions float over the end of the row, so titles keep the full width
         // and nothing reflows when the mouse moves.
         .overlay(alignment: .trailing) {
@@ -269,8 +288,24 @@ struct TaskRow: View {
         let showTime = track.spent > 0 || track.estimate != nil || track.isRunning
         let due = task.dueDate.map(DueDate.label(for:))
         let hasNotes = !task.noteBody.isEmpty
-        if showTime || due != nil || hasNotes {
+        // The topic chip is left out while its topic is the filter: every row would repeat it.
+        let topic = showsTopic && store.activeTopic == nil ? track.topic : nil
+        if showTime || due != nil || hasNotes || topic != nil || (showsAssignee && track.assignee != nil) {
             HStack(spacing: 6) {
+                if showsAssignee, let name = track.assigneeName {
+                    // Someone else has it: their first name.
+                    Chip(text: String(name.split(separator: " ").first ?? Substring(name)), systemImage: "person.fill")
+                        .help("Assigned to \(name)")
+                }
+                if let topic {
+                    // Named chip when there is room; a dot in the topic's colour (same as in the
+                    // topic bar) when the row already shows both a time and a due date.
+                    if showTime && due != nil {
+                        Circle().fill(store.color(ofTopic: topic)).frame(width: 7, height: 7).help(topic)
+                    } else {
+                        TopicPill(text: topic, color: store.color(ofTopic: topic), size: 10.5)
+                    }
+                }
                 if showTime {
                     TimelineView(.periodic(from: .now, by: track.isRunning ? 1 : 3600)) { ctx in
                         let label = timeLabel(elapsed: track.elapsed(at: ctx.date), estimate: track.estimate,
@@ -341,6 +376,22 @@ struct TaskRow: View {
                 Divider()
                 Button("No Due Date") { Task { await store.setDue(nil, for: task) } }
             }
+        }
+        Menu("Topic") {
+            ForEach(store.topics, id: \.self) { topic in
+                Toggle(topic, isOn: Binding(get: { track.topic == topic },
+                                            set: { on in Task { await store.setTopic(on ? topic : nil, for: task) } }))
+            }
+            if !store.topics.isEmpty { Divider() }
+            Button("New Topic…") { showQuickEdit = true }
+            if track.topic != nil {
+                Button("No Topic") { Task { await store.setTopic(nil, for: task) } }
+            }
+        }
+        if let name = track.assigneeName {
+            Button("Unassign from \(name)") { Task { await store.setAssignee(nil, for: task) } }
+        } else {
+            Button("Assign to…") { showQuickEdit = true }
         }
         if track.spent > 0 {
             Button("Reset Tracked Time") { Task { await store.resetTime(for: task) } }

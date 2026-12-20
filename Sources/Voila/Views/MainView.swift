@@ -3,7 +3,13 @@ import SwiftUI
 struct MainView: View {
     @Environment(AppModel.self) private var model
     @State private var showCompleted = false
+    @State private var showAssigned = false
+    #if DEBUG
+    /// VOILA_DEMO_LATER=1 starts with Later expanded, for screenshots.
+    @State private var showLater = ProcessInfo.processInfo.environment["VOILA_DEMO_LATER"] == "1"
+    #else
     @State private var showLater = false
+    #endif
 
     private var store: TaskStore { model.store }
 
@@ -15,6 +21,29 @@ struct MainView: View {
                 .padding(.bottom, 10)
                 .background(WindowDragArea())   // drag the window from the header
 
+            if model.isCalendarOnly {
+                // Calendar only (Settings ▸ General): the day's meetings, all of them, and no tasks.
+                ScrollView {
+                    TodayAgenda(showsAll: true)
+                        .padding(.horizontal, 8)
+                        .padding(.bottom, 8)
+                }
+                .scrollIndicators(.never)
+                .scrollContentBackground(.hidden)
+            } else {
+                tasksAndMeetings
+            }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if !model.isCalendarOnly { AddTaskBar().padding(12) }
+        }
+        .animation(.spring(duration: 0.45, bounce: 0.25), value: store.focusTask?.id)
+        .animation(.smooth(duration: 0.3), value: model.isCalendarOnly)
+    }
+
+    /// The usual panel: the task in focus, Now and Later (under the day's meetings in the Today
+    /// view), and Completed at the bottom.
+    @ViewBuilder private var tasksAndMeetings: some View {
             if let focus = store.focusTask {
                 FocusCard(task: focus)
                     .padding(.horizontal, 12)
@@ -30,15 +59,21 @@ struct MainView: View {
                         TodayAgenda()
                             .transition(.opacity.combined(with: .move(edge: .top)))
                     }
-                    NowHeader(count: store.openCount, doneToday: store.doneTodayCount)
-                    ForEach(Array(store.openItems.enumerated()), id: \.element.id) { index, item in
-                        TaskRow(task: item.task, depth: item.depth, index: index)
-                            .transition(.asymmetric(insertion: .opacity.combined(with: .move(edge: .top)),
-                                                    removal: .opacity.combined(with: .scale(scale: 0.9))))
+                    // Counts follow the topic filter, like the rows.
+                    NowHeader(count: store.openItems.count, doneToday: store.doneTodayCount)
+                    if let groups = store.groups(in: .now) {
+                        topicTree(groups)
+                    } else {
+                        ForEach(Array(store.openItems.enumerated()), id: \.element.id) { index, item in
+                            TaskRow(task: item.task, depth: item.depth, index: index)
+                                .transition(.asymmetric(insertion: .opacity.combined(with: .move(edge: .top)),
+                                                        removal: .opacity.combined(with: .scale(scale: 0.9))))
+                        }
                     }
 
                     if store.openItems.isEmpty && !store.isLoading {
-                        EmptyState(hasDone: store.doneTodayCount > 0, laterCount: store.count(in: .later))
+                        EmptyState(hasDone: store.doneTodayCount > 0 && store.activeTopic == nil,
+                                   laterCount: store.items(in: .later).count)
                             .dropTarget(section: .now)
                     }
                     EndDropZone(section: .now)
@@ -46,20 +81,33 @@ struct MainView: View {
                     // Later: inline and collapsed, so the default view is just Now.
                     let later = store.items(in: .later)
                     if !later.isEmpty {
-                        SectionHeader(title: "Later", icon: "moon", count: store.count(in: .later),
-                                      hint: store.dueInLaterCount > 0 ? "\(store.dueInLaterCount) due" : nil,
-                                      expanded: $showLater)
+                        let dueCount = later.count { $0.depth == 0 && store.isDue($0.task) }
+                        SectionHeader(title: "Later", icon: "moon", count: later.count,
+                                      hint: dueCount > 0 ? "\(dueCount) due" : nil,
+                                      prominent: true, expanded: $showLater)
                             .dropTarget(section: .later)
                             .padding(.top, 6)
                         if showLater {
-                            ForEach(Array(later.enumerated()), id: \.element.id) { index, item in
-                                TaskRow(task: item.task, depth: item.depth, index: index)
-                                    .transition(.opacity.combined(with: .move(edge: .top)))
+                            if let groups = store.groups(in: .later) {
+                                topicTree(groups)
+                            } else {
+                                ForEach(Array(later.enumerated()), id: \.element.id) { index, item in
+                                    TaskRow(task: item.task, depth: item.depth, index: index)
+                                        .transition(.opacity.combined(with: .move(edge: .top)))
+                                }
                             }
                             EndDropZone(section: .later)
                         }
                     }
 
+                    // Assigned: what you handed to someone else, by person, collapsed like Later.
+                    let assigned = store.assignedGroups
+                    if !assigned.isEmpty {
+                        SectionHeader(title: "Assigned", icon: "person.2", count: store.assignedCount,
+                                      prominent: true, expanded: $showAssigned)
+                            .padding(.top, 6)
+                        if showAssigned { AssignedList(groups: assigned) }
+                    }
                 }
                 .padding(.horizontal, 8)
                 .padding(.bottom, 8)
@@ -71,12 +119,24 @@ struct MainView: View {
 
             // Completed is pinned to the bottom of the window, on the same line as the + button.
             CompletedFooter(tasks: store.completedTasks, expanded: $showCompleted)
+    }
+
+    /// A section as a tree: one foldable node per topic, its tasks indented below (and their
+    /// subtasks one step further). Rows drop their own topic chip, which the node already shows.
+    @ViewBuilder
+    private func topicTree(_ groups: [TopicGroup]) -> some View {
+        ForEach(groups) { group in
+            let folded = store.collapsedTopics.contains(group.id)
+            TopicGroupHeader(group: group, folded: folded, color: group.topic.map(store.color(ofTopic:)))
+                .transition(.opacity)
+            if !folded {
+                ForEach(Array(group.items.enumerated()), id: \.element.id) { index, item in
+                    TaskRow(task: item.task, depth: item.depth, index: index, showsTopic: item.depth > 0)
+                        .padding(.leading, 20)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+            }
         }
-        .overlay(alignment: .bottomTrailing) {
-            AddTaskBar()
-                .padding(12)
-        }
-        .animation(.spring(duration: 0.45, bounce: 0.25), value: store.focusTask?.id)
     }
 }
 
@@ -97,7 +157,7 @@ private struct Header: View {
                     .fixedSize()
 
                 // List picker (only when there's more than one Google Tasks list).
-                if store.lists.count > 1 {
+                if store.lists.count > 1 && !model.isCalendarOnly {
                     Menu {
                         Picker("Google Tasks list", selection: Binding(
                             get: { store.selectedListID ?? "" },
@@ -122,10 +182,12 @@ private struct Header: View {
 
                 Spacer()
 
-                IconButton(systemImage: "calendar",
-                           help: model.tab == .today ? "Hide today's meetings" : "Today: meetings and tasks",
-                           active: model.tab == .today) {
-                    model.setTab(model.tab == .today ? .tasks : .today)
+                if !model.isCalendarOnly {
+                    IconButton(systemImage: "calendar",
+                               help: model.tab == .today ? "Hide today's meetings" : "Today: meetings and tasks",
+                               active: model.tab == .today) {
+                        model.setTab(model.tab == .today ? .tasks : .today)
+                    }
                 }
                 IconButton(systemImage: "arrow.clockwise", help: "Refresh") { model.refreshNow() }
                     .rotationEffect(.degrees(store.isLoading ? 360 : 0))
@@ -140,13 +202,13 @@ private struct Header: View {
                 Menu {
                     Button("Compact Panel") { model.setCompact(true) }
                         .disabled(model.dockEdge != nil)
-                    Divider()
-                    Toggle("Launch at Login", isOn: Binding(get: { model.launchAtLogin },
-                                                           set: { model.setLaunchAtLogin($0) }))
-                    Toggle("Show in Dock", isOn: Binding(get: { model.showInDock },
-                                                        set: { model.setShowInDock($0) }))
-                    AppearancePicker()
-                    if model.showsCalendar { MeetingSettingsMenu() }
+                    Button("Settings…") { model.showSettings() }
+                        .keyboardShortcut(",")
+                    if !model.isCalendarOnly {
+                        Button("Tasks…") { model.showTasksBoard() }
+                            .keyboardShortcut("t")
+                    }
+                    if model.showsCalendar { Button("Insights…") { model.showInsights() } }
                     Divider()
                     Button("Minimize") { model.minimizePanel() }
                         .keyboardShortcut("m")
@@ -157,11 +219,6 @@ private struct Header: View {
                     if model.updater.isAvailable {
                         Button("Check for Updates…") { model.updater.checkForUpdates() }
                             .disabled(!model.updater.canCheckForUpdates)
-                        Toggle("Check for Updates Automatically", isOn: Binding(get: { model.updater.checksAutomatically },
-                                                                                set: { model.updater.setChecksAutomatically($0) }))
-                        Toggle("Install Updates Automatically", isOn: Binding(get: { model.updater.installsAutomatically },
-                                                                              set: { model.updater.setInstallsAutomatically($0) }))
-                            .disabled(!model.updater.checksAutomatically)
                     }
                     Button("Quit Voilà") { NSApp.terminate(nil) }
                 } label: {
@@ -179,17 +236,119 @@ private struct Header: View {
     }
 }
 
+/// A topic's node in the Now or Later tree: "› ● Spotter 3" in the topic's colour. Click to fold or unfold
+/// its tasks; drop a task on it to give the task that topic.
+struct TopicGroupHeader: View {
+    @Environment(AppModel.self) private var model
+    var group: TopicGroup
+    var folded: Bool
+    var color: Color?
+    @State private var targeted = false
+
+    var body: some View {
+        Button {
+            withAnimation(.smooth) { model.store.toggleCollapsed(group) }
+        } label: {
+            HStack(spacing: 5) {
+                // Topic level: an indented pill in the topic's colour, one step under Now / Later.
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .rotationEffect(.degrees(folded ? 0 : 90))
+                TopicPill(text: group.topic ?? "No topic", color: color)
+                Text("\(group.items.count)").monospacedDigit().foregroundStyle(.secondary)
+                Spacer()
+            }
+            .font(.voila(11.5, .semibold))
+            .padding(.leading, 20)
+            .padding(.trailing, 12)
+            .padding(.vertical, 3)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill((color ?? Theme.tint).opacity(targeted ? 0.18 : 0)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .pointerStyle(.link)
+        .dropDestination(for: String.self) { ids, _ in
+            guard let id = ids.first, let task = model.store.task(withID: id) else { return false }
+            Task { await model.store.move(task, to: group) }
+            return true
+        } isTargeted: { t in withAnimation(.easeOut(duration: 0.12)) { targeted = t } }
+    }
+}
+
+/// Drop-down in the header that narrows Now and Later to one topic ("All Topics" shows everything).
+struct TopicFilterMenu: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let store = model.store
+        let active = store.activeTopic
+        Menu {
+            Picker("Topic", selection: Binding(
+                get: { active ?? "" },
+                set: { topic in withAnimation(.smooth(duration: 0.3)) { store.setTopicFilter(topic.isEmpty ? nil : topic) } })) {
+                Text("All Topics").tag("")
+                Divider()
+                ForEach(store.topics, id: \.self) { topic in
+                    Text(topic).tag(topic)
+                }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            // Same look as the header's icon buttons; lit in the topic's colour while filtering
+            // (the topic's name then shows next to "Now").
+            let color = active.map(store.color(ofTopic:))
+            Image(systemName: active == nil ? "tag" : "tag.fill")
+                .font(.voila(12, .semibold))
+                .foregroundStyle(color.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.secondary))
+                .frame(width: 26, height: 26)
+                .background((color ?? .clear).opacity(0.18), in: Circle())
+                .contentShape(Circle())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(active.map { "Showing only \($0)" } ?? "Show one topic")
+    }
+}
+
 /// "☀︎ Now 2 … ✓ 3 done today": the Now section title, styled like the Later header.
 /// The done count appears only once something was finished today.
 private struct NowHeader: View {
+    @Environment(AppModel.self) private var model
     var count: Int
     var doneToday: Int
 
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: "sun.max").font(.system(size: 10, weight: .semibold))
-            Text("Now")
+            // Section level: larger and in the main text colour, so it reads above the topic pills.
+            // Click for the Tasks window: the same tasks with room to work.
+            Button { model.showTasksBoard() } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "sun.max").font(.system(size: 11.5, weight: .bold))
+                    Text("Now").font(.voila(14, .bold))
+                }
+                .foregroundStyle(.primary)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .pointerStyle(.link)
+            .help("Open the Tasks window")
             Text("\(count)").monospacedDigit().foregroundStyle(.tertiary)
+            // The filtered topic, with ✕ to show every topic again.
+            if let topic = model.store.activeTopic {
+                Button {
+                    withAnimation(.smooth(duration: 0.3)) { model.store.setTopicFilter(nil) }
+                } label: {
+                    Chip(text: topic, systemImage: "xmark", tint: model.store.color(ofTopic: topic), filled: true)
+                }
+                .buttonStyle(.plain)
+                .pointerStyle(.link)
+                .help("Show all topics")
+            }
             Spacer()
             if doneToday > 0 {
                 Label("\(doneToday) done today", systemImage: "checkmark")
@@ -314,7 +473,7 @@ struct FocusCard: View {
 
 /// Drop target below the last task of a section: moves the dragged task to its end
 /// (and into that section if it came from the other one).
-private struct EndDropZone: View {
+struct EndDropZone: View {
     @Environment(AppModel.self) private var model
     var section: Bucket
     @State private var targeted = false
@@ -363,6 +522,8 @@ private struct SectionHeader: View {
     var count: Int
     /// Small highlighted note after the count, e.g. "2 due" (tasks due today or overdue).
     var hint: String? = nil
+    /// Section level (Later): larger and in the main text colour, like the Now title.
+    var prominent = false
     @Binding var expanded: Bool
 
     var body: some View {
@@ -373,8 +534,11 @@ private struct SectionHeader: View {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 9, weight: .bold))
                     .rotationEffect(.degrees(expanded ? 90 : 0))
-                Image(systemName: icon).font(.system(size: 10, weight: .semibold))
+                Image(systemName: icon).font(.system(size: prominent ? 11.5 : 10, weight: prominent ? .bold : .semibold))
+                    .foregroundStyle(prominent ? .primary : .secondary)
                 Text(title)
+                    .font(.voila(prominent ? 14 : 12, prominent ? .bold : .semibold))
+                    .foregroundStyle(prominent ? .primary : .secondary)
                 Text("\(count)").monospacedDigit().foregroundStyle(.tertiary)
                 if let hint {
                     Chip(text: hint, systemImage: "calendar", tint: Theme.overdue)
@@ -499,6 +663,7 @@ private struct AddTaskBar: View {
     @State private var title = ""
     @State private var estimate: TimeInterval?
     @State private var due: Date?
+    @State private var topic: String?
     @State private var datePickerShown = false
     @FocusState private var focused: Bool
 
@@ -533,7 +698,7 @@ private struct AddTaskBar: View {
             // Clicking away from an untouched field folds it back into the + button.
             guard !focused else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                if !focused && !datePickerShown && title.isEmpty && estimate == nil && due == nil { close() }
+                if !focused && !datePickerShown && title.isEmpty && estimate == nil && due == nil && topic == nil { close() }
             }
         }
     }
@@ -565,6 +730,32 @@ private struct AddTaskBar: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .help("Time estimate")
+
+            if !model.store.topics.isEmpty {
+                Menu {
+                    ForEach(model.store.topics, id: \.self) { name in
+                        Button(name) { topic = name }
+                    }
+                    Divider()
+                    Button("No topic") { topic = nil }
+                } label: {
+                    // Icon only until a topic is picked, to leave room for the title.
+                    if let topic {
+                        Chip(text: topic, systemImage: "tag", tint: model.store.color(ofTopic: topic))
+                    } else {
+                        Image(systemName: "tag")
+                            .font(.voila(10.5, .semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3.5)
+                            .background(Color.secondary.opacity(0.14), in: Capsule())
+                    }
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("Topic (or type #topic)")
+            }
 
             DueMenu(due: due, showPicker: $datePickerShown) { due = $0 } label: {
                 Chip(text: due.map { DueDate.label(for: $0).text } ?? "Due",
@@ -598,16 +789,18 @@ private struct AddTaskBar: View {
         title = ""
         estimate = nil
         due = nil
+        topic = nil
         focused = false
         model.isAddingTask = false
     }
 
-    /// Supports inline shortcuts: "Write report ~45m !tomorrow".
+    /// Supports inline shortcuts: "Write report ~45m !tomorrow #spotter".
     private func submit() {
         var words: [Substring] = []
         var est = estimate
         var date = due
-        for word in title.split(separator: " ") {
+        let tagged = Topic.extract(from: title)
+        for word in tagged.title.split(separator: " ") {
             if word.hasPrefix("~"), let parsed = DurationFormat.parse(String(word.dropFirst())) {
                 est = parsed
             } else if word.hasPrefix("!"), let parsed = QuickDate.parse(String(word.dropFirst())) {
@@ -618,11 +811,13 @@ private struct AddTaskBar: View {
         }
         let text = words.joined(separator: " ")
         guard !text.isEmpty else { return }
+        let picked = tagged.topic ?? topic
         title = ""
         estimate = nil
         due = nil
+        // The picked topic stays for the next task, like a filter would; closing the bar clears it.
         // New tasks go to Later (no date unless one was chosen); pick them into Now when ready.
-        Task { await model.store.addTask(title: text, estimate: est, due: date) }
+        Task { await model.store.addTask(title: text, estimate: est, due: date, topic: picked) }
     }
 }
 
@@ -686,6 +881,31 @@ struct DueMenu<Label: View>: View {
                 .tint(Theme.tint)
             }
             .padding(12)
+        }
+    }
+}
+
+/// The tasks assigned to other people, under one line per person.
+struct AssignedList: View {
+    @Environment(AppModel.self) private var model
+    var groups: [(name: String, items: [TaskRowItem])]
+    var titleLines = 1
+
+    var body: some View {
+        ForEach(groups, id: \.name) { group in
+            let email = group.items.first?.task.track.assigneeEmail
+            HStack(spacing: 6) {
+                Avatar(name: group.name, photo: model.directory.photo(for: email), size: 18)
+                Text(group.name).font(.voila(12, .semibold))
+                Text("\(group.items.count { $0.depth == 0 })").font(.voila(11, .semibold)).monospacedDigit().foregroundStyle(.tertiary)
+                Spacer()
+            }
+            .padding(.horizontal, 10)
+            .padding(.top, 4)
+            ForEach(Array(group.items.enumerated()), id: \.element.id) { index, item in
+                TaskRow(task: item.task, depth: item.depth, index: index, showsAssignee: false, titleLines: titleLines)
+                    .padding(.leading, 20)
+            }
         }
     }
 }

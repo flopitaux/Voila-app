@@ -16,9 +16,10 @@ Voilà asks for three scopes. None is on Google's restricted list (Gmail, Drive,
 | Revoke on sign-out | Ready: `GoogleAuth.signOut()` calls Google's revoke endpoint |
 | Domain ownership in Search Console | Done on 2026-12-15: `voila-app.dev` is a verified Domain property of the Voilà account (DNS TXT record), see 2 |
 | Console branding | Done: verified and published on 2026-12-15 with the `voila-app.dev` URLs |
-| **Console Data Access page** | Scopes added; justification and video to enter once branding passes |
-| **Scope justifications** | Drafted, see 4 |
-| **Demo video** | **To record, script in 5** |
+| Console Data Access page | Done: scopes, justification and video link saved |
+| Scope justifications | Done: the short text in 4 is in the Console |
+| Demo video | Done: `https://youtu.be/4whQRKyurTE` (Unlisted; keep it online until the review ends) |
+| **Data access verification** | **Submitted on 2026-12-18, under review.** Reviewer emails go to the contact address in the Console's Branding page; answer them quickly. Do not change the publishing status or user type during the review |
 
 ## 2. Domain
 

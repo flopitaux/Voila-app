@@ -30,14 +30,34 @@ struct GEvent: Decodable {
     struct Attachment: Decodable {
         var title: String?
         var fileUrl: String?
+        var mimeType: String?
     }
 
+    struct ExtendedProperties: Decodable {
+        /// Properties only this copy of the event has (Google calls them "private").
+        var personal: [String: String]?
+
+        enum CodingKeys: String, CodingKey { case personal = "private" }
+    }
+    /// The private property in which Voilà notes the colour it gave an event.
+    static let colorMarker = "voilaColor"
+    /// The private property that marks a focus block Voilà created.
+    static let focusMarker = "voilaFocus"
+    /// On a block copied from the other Google account: the source event and what Voilà set.
+    static let syncMarker = "voilaSync"
+    /// "1" on every copied block, so they can be listed on their own.
+    static let syncFlag = "voilaSyncBlock"
+
     let id: String
+    var recurringEventId: String?
+    var extendedProperties: ExtendedProperties?
     var summary: String?
     var description: String?
     var location: String?
     var status: String?
     var eventType: String?
+    var transparency: String?   // "transparent" when the event is marked "free"
+    var visibility: String?     // "private", "public"; absent for the calendar's default
     var colorId: String?   // "1"…"11" when the event has its own colour
     var htmlLink: String?
     var hangoutLink: String?
@@ -69,8 +89,10 @@ struct CalendarError: LocalizedError {
     }
 }
 
-/// Client for the Google Calendar REST API v3 (primary calendar only). It reads events; the one
-/// thing it writes is the user's own reply to an invitation.
+/// Client for the Google Calendar REST API v3 (primary calendar only). It reads events. What it
+/// writes: the user's own reply to an invitation; when colouring by type is on, the colour of
+/// the user's own copy of an event; and, when focus time is protected, the focus blocks it
+/// creates itself (it never moves or deletes any other event).
 @MainActor
 final class CalendarAPI {
     private let auth: GoogleAuth
@@ -78,9 +100,15 @@ final class CalendarAPI {
 
     init(auth: GoogleAuth) { self.auth = auth }
 
+    /// The primary calendar's name as Google gives it with its events: the account's address.
+    private(set) var calendarName: String?
+
     /// Events overlapping `from ..< to`, recurring ones expanded, ordered by start time.
-    func events(from: Date, to: Date) async throws -> [GEvent] {
+    /// `privateProperty` ("key=value") keeps only the events that carry that private property.
+    /// `matching` keeps the events whose title, description or guests contain that text.
+    func events(from: Date, to: Date, privateProperty: String? = nil, matching: String? = nil) async throws -> [GEvent] {
         struct Page: Decodable {
+            var summary: String?
             var items: [GEvent]?
             var nextPageToken: String?
         }
@@ -92,7 +120,10 @@ final class CalendarAPI {
                 "singleEvents": "true", "orderBy": "startTime", "maxResults": "250",
             ]
             if let pageToken { query["pageToken"] = pageToken }
+            if let privateProperty { query["privateExtendedProperty"] = privateProperty }
+            if let matching { query["q"] = matching }
             let page = try JSONDecoder().decode(Page.self, from: await get("calendars/primary/events", query: query))
+            if let summary = page.summary { calendarName = summary }
             all += page.items ?? []
             pageToken = page.nextPageToken
         } while pageToken != nil
@@ -109,15 +140,99 @@ final class CalendarAPI {
         _ = try await get("calendars/primary/events/\(eventID)", query: ["sendUpdates": "all"], patch: body)
     }
 
+    /// Sets the colour of an event (nil goes back to the calendar's colour) and notes it in a
+    /// private property, so a colour set by Voilà can be told from one picked by hand. Both
+    /// belong to the user's own copy of the event: guests see nothing and nobody is notified.
+    func setColor(eventID: String, colorID: String?) async throws {
+        let value: Any = colorID.map { $0 as Any } ?? NSNull()
+        let body = try JSONSerialization.data(withJSONObject: [
+            "colorId": value, "extendedProperties": ["private": [GEvent.colorMarker: value]],
+        ])
+        _ = try await get("calendars/primary/events/\(eventID)", query: ["sendUpdates": "none"], patch: body)
+    }
+
+    // MARK: Focus blocks
+
+    private func focusBody(title: String, start: Date, end: Date) throws -> Data {
+        func when(_ date: Date) -> [String: String] {
+            ["dateTime": ISO8601.format(date), "timeZone": TimeZone.current.identifier]
+        }
+        return try JSONSerialization.data(withJSONObject: [
+            "summary": title, "start": when(start), "end": when(end),
+            "reminders": ["useDefault": false],   // a block is not something to be reminded of
+            "extendedProperties": ["private": [GEvent.focusMarker: Meeting.focusMarker(start: start, end: end, title: title)]],
+        ])
+    }
+
+    /// Creates a block with nobody invited, marked as Voilà's.
+    func createFocusBlock(title: String, start: Date, end: Date) async throws -> GEvent {
+        let body = try focusBody(title: title, start: start, end: end)
+        return try JSONDecoder().decode(GEvent.self, from: await get("calendars/primary/events", query: [:], patch: body, method: "POST"))
+    }
+
+    /// Moves one of Voilà's blocks to another slot.
+    func moveFocusBlock(eventID: String, title: String, start: Date, end: Date) async throws -> GEvent {
+        let body = try focusBody(title: title, start: start, end: end)
+        return try JSONDecoder().decode(GEvent.self, from: await get("calendars/primary/events/\(eventID)", query: [:], patch: body))
+    }
+
+    // MARK: Blocks copied from the other account
+
+    /// What a copied block is made of.
+    struct SyncBlock {
+        var source: String
+        var title: String
+        var start: Date
+        var end: Date
+        var isAllDay = false
+        var isFree = false
+        /// Google's visibility: "private" hides the title from everyone else, "default" follows
+        /// how the calendar is shared.
+        var visibility = "private"
+    }
+
+    private func syncBody(_ block: SyncBlock) throws -> Data {
+        func when(_ date: Date) -> [String: Any] {
+            block.isAllDay ? ["date": Meeting.dayString(date), "dateTime": NSNull(), "timeZone": NSNull()]
+                : ["dateTime": ISO8601.format(date), "timeZone": TimeZone.current.identifier, "date": NSNull()]
+        }
+        return try JSONSerialization.data(withJSONObject: [
+            "summary": block.title, "start": when(block.start), "end": when(block.end),
+            "visibility": block.visibility,
+            "transparency": block.isFree ? "transparent" : "opaque",
+            "reminders": ["useDefault": false],
+            "extendedProperties": ["private": [
+                GEvent.syncMarker: Meeting.syncMarker(source: block.source, start: block.start, end: block.end, title: block.title),
+                GEvent.syncFlag: "1",
+            ]],
+        ])
+    }
+
+    /// Creates a block with nobody invited that stands for an event of the other account.
+    func createSyncBlock(_ block: SyncBlock) async throws -> GEvent {
+        try JSONDecoder().decode(GEvent.self, from: await get("calendars/primary/events", query: [:],
+                                                              patch: try syncBody(block), method: "POST"))
+    }
+
+    /// Moves, renames or re-shares one of those blocks after its source event or the settings changed.
+    func updateSyncBlock(eventID: String, _ block: SyncBlock) async throws -> GEvent {
+        try JSONDecoder().decode(GEvent.self, from: await get("calendars/primary/events/\(eventID)", query: [:],
+                                                              patch: try syncBody(block)))
+    }
+
+    func deleteEvent(eventID: String) async throws {
+        _ = try await get("calendars/primary/events/\(eventID)", query: ["sendUpdates": "none"], method: "DELETE")
+    }
+
     /// Pauses before each new try when Google throttles a request ("Rate Limit Exceeded"), as
     /// Google asks: about 1, 2 and 4 seconds, with some jitter.
     private static let backoff: [Double] = [1, 2, 4]
 
-    private func get(_ path: String, query: [String: String], patch: Data? = nil) async throws -> Data {
+    private func get(_ path: String, query: [String: String], patch: Data? = nil, method: String? = nil) async throws -> Data {
         var attempt = 0
         while true {
             do {
-                return try await send(path, query: query, patch: patch)
+                return try await send(path, query: query, patch: patch, method: method)
             } catch let error as CalendarError where error.isTransient && attempt < Self.backoff.count {
                 try await Task.sleep(for: .seconds(Self.backoff[attempt] + Double.random(in: 0...0.5)))
                 attempt += 1
@@ -125,7 +240,9 @@ final class CalendarAPI {
         }
     }
 
-    private func send(_ path: String, query: [String: String], patch: Data? = nil, retry: Bool = true) async throws -> Data {
+    /// `patch` is the JSON body, sent as PATCH unless `method` says otherwise (POST, DELETE).
+    private func send(_ path: String, query: [String: String], patch: Data? = nil, method: String? = nil,
+                      retry: Bool = true) async throws -> Data {
         var comps = URLComponents(url: base.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
         comps.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) }
         // "+" in a time zone offset must not be read as a space.
@@ -136,11 +253,12 @@ final class CalendarAPI {
             request.httpBody = patch
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
+        if let method { request.httpMethod = method }
         request.setValue("Bearer \(try await auth.validAccessToken(forceRefresh: !retry))",
                          forHTTPHeaderField: "Authorization")
         let (data, response) = try await URLSession.shared.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        if status == 401 && retry { return try await send(path, query: query, patch: patch, retry: false) }
+        if status == 401 && retry { return try await send(path, query: query, patch: patch, method: method, retry: false) }
         guard (200..<300).contains(status) else {
             let message = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])
                 .flatMap { ($0["error"] as? [String: Any])?["message"] as? String }

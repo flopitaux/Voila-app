@@ -22,28 +22,16 @@ struct Stripes: View {
 }
 
 extension Meeting {
-    /// The event's colour as Google Calendar shows it. Events without a colour of their own use
-    /// the calendar's colour there; that isn't readable with the events-only permission, so
-    /// they get Google's default calendar blue.
-    var color: Color {
-        func rgb(_ hex: UInt32) -> Color {
-            Color(red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255,
-                  blue: Double(hex & 0xFF) / 255)
-        }
-        switch colorID {
-        case "1": return rgb(0x7986CB)    // Lavender
-        case "2": return rgb(0x33B679)    // Sage
-        case "3": return rgb(0x8E24AA)    // Grape
-        case "4": return rgb(0xE67C73)    // Flamingo
-        case "5": return rgb(0xF6BF26)    // Banana
-        case "6": return rgb(0xF4511E)    // Tangerine
-        case "7": return rgb(0x039BE5)    // Peacock
-        case "8": return rgb(0x616161)    // Graphite
-        case "9": return rgb(0x3F51B5)    // Blueberry
-        case "10": return rgb(0x0B8043)   // Basil
-        case "11": return rgb(0xD50000)   // Tomato
-        default: return rgb(0x039BE5)     // the calendar's colour: Google's default (Peacock)
-        }
+    /// The event's colour as Google Calendar shows it, or the colour of its sort (1:1, group,
+    /// external) when colouring by type is on and no colour was picked by hand.
+    var color: Color { EventColor.color(shownColorID) }
+}
+
+extension EventColor {
+    static func color(_ id: String?) -> Color {
+        let hex = hex(id)
+        return Color(red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255,
+                     blue: Double(hex & 0xFF) / 255)
     }
 }
 
@@ -57,25 +45,92 @@ extension Font {
 }
 
 enum Theme {
-    // Apricot → lavender, matching the icon, with a raspberry red for alerts.
-    static let tint = Color(red: 0.961, green: 0.620, blue: 0.424)     // #F59E6C apricot
-    static let tint2 = Color(red: 0.608, green: 0.541, blue: 0.961)    // #9B8AF5 lavender
+    // One family of blues, from the navy of the icon to a sky blue, each with a lighter shade
+    // for dark mode where navy would vanish. Meaning has its own colours: green for done,
+    // amber for warnings, red for late.
+    static let tint = dynamic("VoilaTint", light: NSColor(srgbRed: 0.184, green: 0.435, blue: 0.894, alpha: 1),      // #2F6FE4
+                              dark: NSColor(srgbRed: 0.435, green: 0.647, blue: 1, alpha: 1))                        // #6FA5FF
+    static let tint2 = dynamic("VoilaTint2", light: NSColor(srgbRed: 0.118, green: 0.227, blue: 0.541, alpha: 1),    // #1E3A8A navy
+                               dark: NSColor(srgbRed: 0.353, green: 0.541, blue: 0.941, alpha: 1))                   // #5A8AF0
+    /// Something to look at: a check on a meeting, a "maybe", a 1:1 gone stale.
+    static let warn = Color(red: 0.878, green: 0.588, blue: 0.165)     // #E0962A amber
     static let overtime = Color(red: 0.898, green: 0.329, blue: 0.416) // #E5546A raspberry
     static let overdue = Color(red: 0.85, green: 0.30, blue: 0.33)
     static let done = Color(red: 0.36, green: 0.74, blue: 0.50)
 
-    static let accent = LinearGradient(colors: [tint, tint2], startPoint: .topLeading, endPoint: .bottomTrailing)
+    /// Filled buttons (Join, +, selected chips), under white text: navy to blue.
+    static let accent = LinearGradient(colors: [
+        dynamic("VoilaAccentStart", light: NSColor(srgbRed: 0.118, green: 0.227, blue: 0.541, alpha: 1),   // #1E3A8A
+                dark: NSColor(srgbRed: 0.165, green: 0.341, blue: 0.784, alpha: 1)),                       // #2A57C8
+        dynamic("VoilaAccentEnd", light: NSColor(srgbRed: 0.184, green: 0.435, blue: 0.894, alpha: 1),     // #2F6FE4
+                dark: NSColor(srgbRed: 0.290, green: 0.494, blue: 0.910, alpha: 1)),                       // #4A7EE8
+    ], startPoint: .topLeading, endPoint: .bottomTrailing)
     static let ring = AngularGradient(colors: [tint, tint2, tint], center: .center,
                                       startAngle: .degrees(-90), endAngle: .degrees(270))
 
     static let panelRadius: CGFloat = 16
 
+    /// Soft mid-tones for topic chips, readable on both the light and the dark panel.
+    static let topicPalette: [Color] = [
+        Color(red: 0.310, green: 0.561, blue: 0.878),   // #4F8FE0 blue
+        Color(red: 0.184, green: 0.659, blue: 0.627),   // #2FA8A0 teal
+        Color(red: 0.357, green: 0.667, blue: 0.369),   // #5BAA5E green
+        Color(red: 0.820, green: 0.580, blue: 0.137),   // #D19423 amber
+        Color(red: 0.898, green: 0.506, blue: 0.290),   // #E5814A orange
+        Color(red: 0.851, green: 0.396, blue: 0.608),   // #D9659B pink
+        Color(red: 0.608, green: 0.435, blue: 0.878),   // #9B6FE0 purple
+        Color(red: 0.478, green: 0.525, blue: 0.600),   // #7A8699 slate
+    ]
+
+    /// A topic's starting place in the palette: derived from its name, so it is the same on every Mac.
+    static func topicSlot(_ topic: String) -> Int {
+        var hash: UInt32 = 5381
+        for scalar in topic.lowercased().unicodeScalars { hash = hash &* 33 &+ scalar.value }
+        return Int(hash % UInt32(topicPalette.count))
+    }
+
     /// Panel background: warm off-white in light mode, deep plum-charcoal in dark mode.
     static let background = Color(nsColor: NSColor(name: "VoilaBackground") { appearance in
         appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
             ? NSColor(srgbRed: 0.106, green: 0.102, blue: 0.122, alpha: 1)    // #1B1A1F
-            : NSColor(srgbRed: 0.945, green: 0.925, blue: 0.910, alpha: 1)    // #F1ECE8: darker than the white cards
+            : NSColor(srgbRed: 0.961, green: 0.961, blue: 0.957, alpha: 1)    // #F5F5F4: a crisp neutral, a step darker than the white cards
     })
+
+    private static func dynamic(_ name: String, light: NSColor, dark: NSColor) -> Color {
+        Color(nsColor: NSColor(name: name) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light })
+    }
+
+    /// Supporting text on the meeting card (job titles, times, declined guests). The system's
+    /// secondary grey is too pale on a light card, so light mode gets a darker one.
+    static let soft = dynamic("VoilaSoft", light: NSColor(srgbRed: 0.29, green: 0.29, blue: 0.28, alpha: 1),
+                              dark: NSColor.white.withAlphaComponent(0.58))
+    /// Counts and other minor marks.
+    static let faint = dynamic("VoilaFaint", light: NSColor(srgbRed: 0.42, green: 0.42, blue: 0.40, alpha: 1),
+                               dark: NSColor.white.withAlphaComponent(0.30))
+
+    /// The accent colours as text: themselves in dark mode, a deeper shade on a light background.
+    static let tintText = dynamic("VoilaTintText", light: NSColor(srgbRed: 0.118, green: 0.310, blue: 0.722, alpha: 1),   // #1E4FB8
+                                  dark: NSColor(srgbRed: 0.612, green: 0.761, blue: 1, alpha: 1))                         // #9CC2FF
+    static let tint2Text = dynamic("VoilaTint2Text", light: NSColor(srgbRed: 0.118, green: 0.227, blue: 0.541, alpha: 1), // #1E3A8A
+                                   dark: NSColor(srgbRed: 0.561, green: 0.722, blue: 1, alpha: 1))                        // #8FB8FF
+    static let warnText = dynamic("VoilaWarnText", light: NSColor(srgbRed: 0.541, green: 0.322, blue: 0, alpha: 1),       // #8A5200
+                                  dark: NSColor(srgbRed: 0.941, green: 0.706, blue: 0.353, alpha: 1))                     // #F0B45A
+    static let doneText = dynamic("VoilaDoneText", light: NSColor(srgbRed: 0.12, green: 0.42, blue: 0.23, alpha: 1),
+                                  dark: NSColor(srgbRed: 0.36, green: 0.74, blue: 0.50, alpha: 1))
+    static let overdueText = dynamic("VoilaOverdueText", light: NSColor(srgbRed: 0.62, green: 0.16, blue: 0.18, alpha: 1),
+                                     dark: NSColor(srgbRed: 0.85, green: 0.30, blue: 0.33, alpha: 1))
+
+    /// The shade of an accent colour to write with.
+    static func readable(_ color: Color) -> Color {
+        switch color {
+        case tint: tintText
+        case tint2: tint2Text
+        case warn: warnText
+        case done: doneText
+        case overdue: overdueText
+        default: color
+        }
+    }
 
     /// Outline of cards and boxes. Light mode needs a firmer line than dark to read on white.
     static let cardStroke = Color(nsColor: NSColor(name: "VoilaCardStroke") { appearance in
@@ -278,6 +333,31 @@ struct Chip: View {
         .padding(.horizontal, 6)
         .padding(.vertical, 2.5)
         .background(filled ? AnyShapeStyle(tint) : AnyShapeStyle(tint.opacity(0.14)), in: Capsule())
+    }
+}
+
+/// A topic's name as a pill: a solid dot in the topic's colour, then the name in a deepened
+/// (light mode) or lightened (dark mode) shade of it, so it stays readable on a tinted background.
+struct TopicPill: View {
+    @Environment(\.colorScheme) private var scheme
+    var text: String
+    /// Nil for "No topic": drawn in grey.
+    var color: Color?
+    var size: CGFloat = 12.5
+
+    var body: some View {
+        let base = color ?? .gray
+        let ink = scheme == .dark ? base.mix(with: .white, by: 0.45) : base.mix(with: .black, by: 0.5)
+        HStack(spacing: size * 0.38) {
+            Circle().fill(base).frame(width: size * 0.58, height: size * 0.58)
+            Text(text).lineLimit(1)
+        }
+        .font(.voila(size, .semibold))
+        .foregroundStyle(ink)
+        .padding(.horizontal, size * 0.62)
+        .padding(.vertical, size * 0.28)
+        .background(base.opacity(scheme == .dark ? 0.26 : 0.2), in: Capsule())
+        .overlay(Capsule().strokeBorder(base.opacity(scheme == .dark ? 0.4 : 0.45), lineWidth: 0.75))
     }
 }
 

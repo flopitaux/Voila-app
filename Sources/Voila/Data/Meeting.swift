@@ -34,6 +34,14 @@ struct Meeting: Identifiable, Hashable {
         /// From another organization than the user's (false when that can't be told).
         var isExternal = false
 
+        /// The name to list them under. The user's own entry is called "You" elsewhere; here it
+        /// is the name their address spells ("ana.silva@…" → "Ana Silva").
+        var listedName: String {
+            guard isSelf, let local = email?.split(separator: "@").first else { return name }
+            let words = local.split(whereSeparator: { ".-_".contains($0) }).map { $0.capitalized }
+            return words.count >= 2 ? words.joined(separator: " ") : name
+        }
+
         /// A LinkedIn people search for this guest: their name plus their company, guessed from
         /// the email domain ("lena@northwind.com" → "Lena Fischer northwind").
         var linkedInSearchURL: URL? {
@@ -53,6 +61,54 @@ struct Meeting: Identifiable, Hashable {
         case inside = "Internal", outside = "External"
     }
 
+    /// What sort of event it is, from its title, its guests and whether it repeats. Voilà can
+    /// give each sort a colour. Listed in the order they are tried: the first that fits wins.
+    enum Kind: String, CaseIterable, Identifiable {
+        case travel, pause, personal, focus, external, oneOnOne, recurringTeam, oneOffTeam
+
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .travel: "Travel"
+            case .pause: "Break"
+            case .personal: "Personal"
+            case .focus: "Focus block"
+            case .external: "External"
+            case .oneOnOne: "1:1"
+            case .recurringTeam: "Recurring team meeting"
+            case .oneOffTeam: "One-off team meeting"
+            }
+        }
+        /// The colour a sort starts with.
+        var defaultColorID: String {
+            switch self {
+            case .travel: "5"           // Banana
+            case .pause: "8"            // Graphite
+            case .personal: "4"         // Flamingo
+            case .focus: "10"           // Basil
+            case .external: "6"         // Tangerine
+            case .oneOnOne: "2"         // Sage
+            case .recurringTeam: "9"    // Blueberry
+            case .oneOffTeam: "3"       // Grape
+            }
+        }
+        /// The title words (or phrases, like "no meeting time") that make an event Travel, a
+        /// Break, Personal or a Focus block, until the user edits them.
+        var defaultWords: [String] {
+            switch self {
+            case .travel: ["flight", "train", "travel", "drive", "commute", "airport", "taxi", "hotel", "vol", "trajet"]
+            case .pause: ["lunch", "break", "coffee", "gym", "walk", "déjeuner", "pause", "no meeting time"]
+            case .personal: ["personal"]
+            case .focus: ["focus time"]
+            default: []
+            }
+        }
+        /// The words in use (Settings), for the two sorts recognized by their title.
+        var words: [String] {
+            UserDefaults.standard.stringArray(forKey: "meetingWords.\(rawValue)") ?? defaultWords
+        }
+    }
+
     let id: String
     var title: String
     var start: Date
@@ -68,6 +124,57 @@ struct Meeting: Identifiable, Hashable {
     var myResponse: Response
     var link: MeetingLink?
     var attachments: [String]
+    /// The same attachments with what they are and where they open. Empty for sample meetings
+    /// made from titles alone: `attachedFiles` then makes them up from the titles.
+    var files: [File] = []
+    var attachedFiles: [File] { files.isEmpty ? attachments.map { File(title: $0) } : files }
+    /// The links written in the description ("Rolling Meeting Notes"), other than the one to join.
+    var links: [File] = []
+    /// A meeting room that was invited declined the booking.
+    var roomDeclined = false
+
+    /// A file attached to the event.
+    struct File: Hashable {
+        enum Kind: String {
+            case document = "Doc", sheet = "Sheet", slides = "Slides", pdf = "PDF", form = "Form", image = "Image",
+                 video = "Video", folder = "Folder", other = "File", link = "Link"
+
+            var symbol: String {
+                switch self {
+                case .document: "doc.text"
+                case .sheet: "tablecells"
+                case .slides: "rectangle.on.rectangle.angled"
+                case .pdf: "doc.richtext"
+                case .form: "list.bullet.clipboard"
+                case .image: "photo"
+                case .video: "play.rectangle"
+                case .folder: "folder"
+                case .other: "paperclip"
+                case .link: "link"
+                }
+            }
+
+            /// From the file's type as Google gives it, else from where its link points.
+            init(mimeType: String?, url: URL?) {
+                let type = (mimeType ?? "").lowercased()
+                let path = (url?.host() ?? "") + (url?.path() ?? "")
+                func has(_ words: String...) -> Bool { words.contains { type.contains($0) } }
+                self = if has("spreadsheet", "excel", "csv") || path.contains("/spreadsheets/") { .sheet }
+                    else if has("presentation", "powerpoint") || path.contains("/presentation/") { .slides }
+                    else if has("google-apps.document", "wordprocessing", "msword", "text/") || path.contains("/document/") { .document }
+                    else if has("pdf") || path.lowercased().hasSuffix(".pdf") { .pdf }
+                    else if has("google-apps.form") || path.contains("/forms/") { .form }
+                    else if has("google-apps.folder") || path.contains("/folders/") { .folder }
+                    else if has("image/", "google-apps.drawing", "google-apps.photo") { .image }
+                    else if has("video/") { .video }
+                    else { .other }
+            }
+        }
+
+        var title: String
+        var url: URL? = nil
+        var kind: Kind = .other
+    }
     var calendarURL: URL?
     /// Nil when it can't be told: no other guests, or the user's own address is a personal one.
     var audience: Audience? = nil
@@ -75,6 +182,96 @@ struct Meeting: Identifiable, Hashable {
     var externalDomains: [String] = []
     /// Google Calendar's colour for this event ("1"…"11"); nil when it uses the calendar's own.
     var colorID: String? = nil
+    /// The colour Voilà itself last gave this event in Google Calendar (kept in a private
+    /// property of the event). When it differs from `colorID`, the colour was picked by hand.
+    var autoColorID: String? = nil
+    /// The Google Calendar colour of this meeting's sort, when colouring by type is on (see
+    /// `CalendarStore`): what the event should have in Google Calendar.
+    var typeColorID: String? = nil
+    /// The colour of the sort as picked in Voilà, which may be one Google Calendar doesn't have.
+    var typeShadeID: String? = nil
+    /// The recurring event this is one occurrence of.
+    var seriesID: String? = nil
+
+    /// A flight, train or hotel booking that Google added from a Gmail confirmation.
+    var isReservation = false
+
+    /// Nil only when the guest list is hidden, so there is nothing to tell the sort from. A
+    /// mailing list counts as one guest: Google doesn't say how many people are behind it.
+    var kind: Kind? {
+        if isReservation || titled(.travel) { return .travel }
+        if audience != .outside, titled(.pause) { return .pause }
+        if titled(.personal) || syncMarker != nil { return .personal }
+        if isFocusBlock { return .focus }
+        let others = attendees.filter { !$0.isSelf }.count
+        if others == 0 {
+            // Invited by someone else, yet alone on the list: the organizer hid the guests.
+            let invited = attendees.contains(where: \.isSelf) && organizer != nil && organizer != "You"
+            return invited ? nil : .focus
+        }
+        if audience == .outside { return .external }
+        if others == 1 { return .oneOnOne }
+        return seriesID != nil ? .recurringTeam : .oneOffTeam
+    }
+
+    /// Whether the title has one of the words (or phrases) of that sort.
+    private func titled(_ kind: Kind) -> Bool {
+        let words = Self.words(in: title)
+        return kind.words.contains { word in
+            let wanted = Self.words(in: word)
+            return !wanted.isEmpty && wanted.allSatisfy(words.contains)
+        }
+    }
+
+    /// Marked "free" in Google Calendar: it doesn't keep you busy.
+    var isFree = false
+    /// One of Google Calendar's own Focus time events.
+    var isFocusTime = false
+    /// On a block Voilà created to hold free time: its times and title as Voilà last set them.
+    var focusMarker: String? = nil
+
+    /// On a block copied from the other Google account (Settings ▸ Sync): the source event,
+    /// and the times and title as Voilà last set them.
+    var syncMarker: String? = nil
+    /// An all-day event: only ever one read or copied by Sync.
+    var isAllDay = false
+    /// Google's visibility of the event ("private", "public"), nil for the calendar's default.
+    var syncVisibility: String? = nil
+    /// The event of the other account this block stands for.
+    var syncSource: String? { syncMarker?.split(separator: "|", maxSplits: 1).first.map(String.init) }
+    /// A copied block still as Voilà left it. Moved or renamed, it is the user's.
+    func isOwnSyncBlock(for source: String) -> Bool {
+        syncMarker == Self.syncMarker(source: source, start: start, end: end, title: title)
+    }
+
+    static func syncMarker(source: String, start: Date, end: Date, title: String) -> String {
+        "\(source)|\(Int(start.timeIntervalSince1970))-\(Int(end.timeIntervalSince1970))|\(title)"
+    }
+
+    /// Time held for focus, whoever made the block: Voilà, Google's Focus time, or an event
+    /// named so ("Focus time"). Such a block holds free time; it doesn't count as a meeting.
+    var isFocusBlock: Bool { focusMarker != nil || isFocusTime || titled(.focus) }
+    /// One of Voilà's blocks, still as Voilà left it. Moved or renamed, it is the user's.
+    var isOwnFocusBlock: Bool { focusMarker == Self.focusMarker(start: start, end: end, title: title) }
+
+    static func focusMarker(start: Date, end: Date, title: String) -> String {
+        "\(Int(start.timeIntervalSince1970))-\(Int(end.timeIntervalSince1970))|\(title)"
+    }
+
+    /// "Déjeuner d'équipe" → ["dejeuner", "d", "equipe"]: whole words, without case or accents,
+    /// so "vol" is not found in "Volume review".
+    private static func words(in text: String) -> Set<String> {
+        Set(text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).lowercased()
+            .components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty })
+    }
+
+    /// Set when the user lets Voilà replace colours already on events, and this one has a sort.
+    var replacesOwnColor = false
+    /// True when the event's colour in Google Calendar was chosen by the user, not by Voilà,
+    /// and is to be kept.
+    var hasOwnColor: Bool { colorID != nil && colorID != autoColorID && !replacesOwnColor }
+    /// The colour to draw: one picked by hand wins, then the colour of the meeting's sort.
+    var shownColorID: String? { hasOwnColor ? colorID : (typeShadeID ?? colorID) }
 
     /// Distinguishes a rescheduled meeting from its earlier slot.
     var occurrenceKey: String { "\(id)@\(Int(start.timeIntervalSince1970))" }
@@ -113,13 +310,30 @@ struct Meeting: Identifiable, Hashable {
 }
 
 extension Meeting {
-    /// Nil for anything that isn't a real timed meeting: all-day events, cancelled events,
-    /// working locations, out-of-office and focus-time blocks.
-    init?(_ event: GEvent) {
+    /// Nil for anything that isn't a timed event of the day: all-day events, cancelled events,
+    /// working locations and out-of-office. Focus time and the bookings Google adds from Gmail
+    /// are kept: they are blocks of the day like any other.
+    init?(_ event: GEvent) { self.init(event, allDay: false) }
+
+    /// "2026-12-24", in the Mac's time zone: how Google dates all-day events.
+    private static let dayFormat: DateFormatter = {
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.dateFormat = "yyyy-MM-dd"
+        return format
+    }()
+    static func dayString(_ date: Date) -> String { dayFormat.string(from: date) }
+
+    /// With `allDay`, the all-day events instead of the timed ones (Settings ▸ Sync copies
+    /// them; nothing else in Voilà shows them): from midnight to midnight.
+    init?(_ event: GEvent, allDay: Bool) {
         guard event.status != "cancelled",
-              (event.eventType ?? "default") == "default",
-              let start = event.start?.dateTime.flatMap(ISO8601.parse),
-              let end = event.end?.dateTime.flatMap(ISO8601.parse), end > start else { return nil }
+              ["default", "focusTime", "fromGmail"].contains(event.eventType ?? "default") else { return nil }
+        let from = allDay ? event.start?.date.flatMap(Self.dayFormat.date(from:)) : event.start?.dateTime.flatMap(ISO8601.parse)
+        let to = allDay ? event.end?.date.flatMap(Self.dayFormat.date(from:)) : event.end?.dateTime.flatMap(ISO8601.parse)
+        guard let start = from, let end = to, end > start else { return nil }
+        isAllDay = allDay
+        syncVisibility = event.visibility
 
         let people = (event.attendees ?? []).filter { $0.resource != true }
         id = event.id
@@ -139,7 +353,25 @@ extension Meeting {
         myResponse = attendees.first(where: \.isSelf)?.response ?? .accepted
         link = MeetingLink.find(in: event)
         colorID = event.colorId
+        autoColorID = event.extendedProperties?.personal?[GEvent.colorMarker]
+        seriesID = event.recurringEventId
+        isReservation = event.eventType == "fromGmail"
+        isFocusTime = event.eventType == "focusTime"
+        isFree = event.transparency == "transparent"
+        focusMarker = event.extendedProperties?.personal?[GEvent.focusMarker]
+        syncMarker = event.extendedProperties?.personal?[GEvent.syncMarker]
         attachments = (event.attachments ?? []).compactMap(\.title)
+        roomDeclined = (event.attendees ?? []).contains { $0.resource == true && $0.responseStatus == "declined" }
+        let attached = Set((event.attachments ?? []).compactMap(\.fileUrl))
+        links = MeetingText.links(inHTML: event.description).filter { file in
+            guard let url = file.url else { return false }
+            return url != link?.url && MeetingLink.service(for: url) == .other && !attached.contains(url.absoluteString)
+        }
+        files = (event.attachments ?? []).compactMap { attachment in
+            guard let title = attachment.title else { return nil }
+            let url = attachment.fileUrl.flatMap(URL.init(string:)).flatMap { $0.isWebLink ? $0 : nil }
+            return File(title: title, url: url, kind: .init(mimeType: attachment.mimeType, url: url))
+        }
         calendarURL = event.htmlLink.flatMap(URL.init(string:)).flatMap { $0.isWebLink ? $0 : nil }
 
         // Internal or external: compare the guests' email domains with the user's own, and with
@@ -194,6 +426,37 @@ extension Meeting {
         guard let local = person.email?.split(separator: "@").first else { return "Someone" }
         return local.split(whereSeparator: { ".-_".contains($0) }).map { $0.capitalized }.joined(separator: " ")
     }
+}
+
+/// The colours a type of event can have, ordered by hue. Eleven are the colours Google
+/// Calendar offers for an event (ids "1"…"11", `google` is the id itself). The others exist in
+/// Voilà only: Google Calendar gets the closest of its eleven, named by `google`.
+enum EventColor {
+    static let all: [(id: String, name: String, hex: UInt32, google: String)] = [
+        ("radicchio", "Radicchio", 0xAD1457, "11"), ("11", "Tomato", 0xD50000, "11"),
+        ("cherry", "Cherry Blossom", 0xD81B60, "4"), ("4", "Flamingo", 0xE67C73, "4"),
+        ("6", "Tangerine", 0xF4511E, "6"), ("pumpkin", "Pumpkin", 0xEF6C00, "6"),
+        ("mango", "Mango", 0xF09300, "5"), ("5", "Banana", 0xF6BF26, "5"),
+        ("citron", "Citron", 0xE4C441, "5"), ("avocado", "Avocado", 0xC0CA33, "2"),
+        ("pistachio", "Pistachio", 0x7CB342, "2"), ("2", "Sage", 0x33B679, "2"),
+        ("10", "Basil", 0x0B8043, "10"), ("eucalyptus", "Eucalyptus", 0x009688, "10"),
+        ("7", "Peacock", 0x039BE5, "7"), ("cobalt", "Cobalt", 0x4285F4, "7"),
+        ("9", "Blueberry", 0x3F51B5, "9"), ("1", "Lavender", 0x7986CB, "1"),
+        ("wisteria", "Wisteria", 0xB39DDB, "1"), ("amethyst", "Amethyst", 0x9E69AF, "3"),
+        ("3", "Grape", 0x8E24AA, "3"), ("cocoa", "Cocoa", 0x795548, "8"),
+        ("birch", "Birch", 0xA79B8E, "8"), ("8", "Graphite", 0x616161, "8"),
+    ]
+
+    /// Events without a colour of their own use the calendar's colour; that isn't readable with
+    /// the events-only permission, so they get Google's default calendar blue (Peacock).
+    static func hex(_ id: String?) -> UInt32 {
+        all.first { $0.id == id }?.hex ?? 0x039BE5
+    }
+
+    static func name(_ id: String) -> String { all.first { $0.id == id }?.name ?? "" }
+
+    /// The Google Calendar colour ("1"…"11") written for a colour of this list.
+    static func googleID(_ id: String) -> String? { all.first { $0.id == id }?.google }
 }
 
 /// Where the meeting happens online, and how to open it in the matching app.
@@ -346,7 +609,46 @@ enum MeetingText {
     /// The link a description presents as the way into the meeting, for providers Voilà doesn't
     /// know by name: either a link labelled "Join…" or a URL that follows such words closely.
     /// Other links in a description (documents, agendas) are left alone.
-    static func joinURL(inHTML html: String?) -> URL? {
+/// The links of a description, in order, each once: `<a href>` ones with their own words
+    /// as title, then addresses written out in full.
+    static func links(inHTML html: String?) -> [Meeting.File] {
+        guard let html, !html.isEmpty else { return [] }
+        var found: [Meeting.File] = []
+        var seen = Set<String>()
+        func add(_ string: String, title: String?) {
+            let cleaned = string.replacingOccurrences(of: "&amp;", with: "&")
+            guard let url = URL(string: cleaned), url.isWebLink, seen.insert(url.absoluteString).inserted, found.count < 12 else { return }
+            var words = (title ?? "").replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+                .replacingOccurrences(of: "&amp;", with: "&").replacingOccurrences(of: "&nbsp;", with: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            // "here", or the address itself, says nothing: name the site and the end of the path.
+            if words.count < 5 || words.lowercased().hasPrefix("http") {
+                let last = url.pathComponents.last { $0 != "/" && $0 != "edit" && $0 != "view" } ?? ""
+                words = [url.host()?.replacingOccurrences(of: "www.", with: ""), last.count > 28 ? nil : last]
+                    .compactMap(\.self).filter { !$0.isEmpty }.joined(separator: " · ")
+            }
+            let kind = Meeting.File.Kind(mimeType: nil, url: url)
+            found.append(Meeting.File(title: words, url: url, kind: kind == .other ? .link : kind))
+        }
+        var rest = html
+        if let anchor = try? NSRegularExpression(pattern: "<a\\b[^>]*href=[\"']([^\"']+)[\"'][^>]*>(.*?)</a>",
+                                                 options: [.caseInsensitive, .dotMatchesLineSeparators]) {
+            for match in anchor.matches(in: html, range: NSRange(html.startIndex..., in: html)) {
+                guard let href = Range(match.range(at: 1), in: html), let label = Range(match.range(at: 2), in: html) else { continue }
+                add(String(html[href]), title: String(html[label]))
+            }
+            rest = anchor.stringByReplacingMatches(in: html, range: NSRange(html.startIndex..., in: html), withTemplate: " ")
+        }
+        if let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) {
+            let plain = rest.replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression)
+            for match in detector.matches(in: plain, range: NSRange(plain.startIndex..., in: plain)) {
+                if let url = match.url { add(url.absoluteString, title: nil) }
+            }
+        }
+        return found
+    }
+
+        static func joinURL(inHTML html: String?) -> URL? {
         guard let html, !html.isEmpty else { return nil }
         func hasCue(_ text: String) -> Bool { joinCues.contains(where: text.lowercased().contains) }
         func web(_ string: String) -> URL? {

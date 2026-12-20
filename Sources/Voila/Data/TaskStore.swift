@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Observation
+import SwiftUI
 
 /// The two statuses a task can have. **Now** = what you're actively working on, chosen by you and
 /// stored as a `now` flag in Voilà's notes line; **Later** = everything else. Due dates are independent.
@@ -15,6 +16,15 @@ struct TaskRowItem: Identifiable {
     var id: String { task.id }
 }
 
+/// The tasks of one section (Now or Later) that share a topic (nil = tasks without one): a node
+/// of the topic tree.
+struct TopicGroup: Identifiable {
+    let section: Bucket
+    let topic: String?
+    let items: [TaskRowItem]
+    var id: String { (section == .now ? "now:" : "later:") + (topic?.lowercased() ?? "") }
+}
+
 @MainActor
 @Observable
 final class TaskStore {
@@ -22,13 +32,35 @@ final class TaskStore {
 
     private(set) var lists: [TaskList] = []
     private(set) var selectedListID: String?
-    private(set) var tasks: [GTask] = []
+    private(set) var tasks: [GTask] = [] {
+        didSet { updateTopics() }
+    }
+    /// Topics used by open tasks, in alphabetical order.
+    private(set) var topics: [String] = []
+    /// Palette slot of each topic (keyed by its lowercased name).
+    private var topicSlots: [String: Int] = [:]
     private(set) var isLoading = false
     var errorMessage: String?
 
     /// The task shown in the focus card: only while it's running (pausing clears it).
     private(set) var focusTask: GTask?
     private(set) var focusListID: String?
+
+    /// The topic the lists are narrowed to (nil = every topic). Not saved: a relaunch shows everything.
+    private(set) var topicFilter: String?
+
+    /// Whether Now and Later are shown as a tree with one node per topic (⋯ menu). On by default.
+    var groupsByTopic = UserDefaults.standard.object(forKey: "groupLaterByTopic") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(groupsByTopic, forKey: "groupLaterByTopic") }
+    }
+
+    /// Topic nodes folded shut (group ids, per section).
+    private(set) var collapsedTopics = Set(UserDefaults.standard.stringArray(forKey: "collapsedTopics") ?? [])
+
+    func toggleCollapsed(_ group: TopicGroup) {
+        if collapsedTopics.remove(group.id) == nil { collapsedTopics.insert(group.id) }
+        UserDefaults.standard.set(Array(collapsedTopics), forKey: "collapsedTopics")
+    }
 
     /// Set briefly after completing a task, to drive the celebration.
     private(set) var celebration = 0
@@ -70,17 +102,94 @@ final class TaskStore {
 
     /// Later tasks that are due today or overdue.
     var dueInLaterCount: Int {
-        tasks.lazy.filter { !$0.isCompleted && $0.parent == nil && self.bucket(of: $0) == .later && self.isDue($0) }.count
+        tasks.lazy.filter { !$0.isCompleted && $0.parent == nil && $0.track.assignee == nil && self.bucket(of: $0) == .later && self.isDue($0) }.count
+    }
+
+    // MARK: - Topics
+
+    /// A task's topic; subtasks without one take their parent's.
+    func topic(of task: GTask) -> String? {
+        if let own = task.track.topic { return own }
+        guard let parentID = task.parent, let parent = tasks.first(where: { $0.id == parentID }) else { return nil }
+        return parent.track.topic
+    }
+
+    private func updateTopics() {
+        var byKey: [String: String] = [:]
+        for task in tasks where !task.isCompleted {
+            if let topic = task.track.topic, byKey[topic.lowercased()] == nil { byKey[topic.lowercased()] = topic }
+        }
+        let sorted = byKey.values.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        // Each topic's colour comes from its name; when two names land on the same colour, the
+        // later one takes the next free colour, so topics stay distinct while the palette lasts.
+        var slots: [String: Int] = [:]
+        var taken = Set<Int>()
+        for topic in sorted {
+            var slot = Theme.topicSlot(topic)
+            if taken.count < Theme.topicPalette.count {
+                while taken.contains(slot) { slot = (slot + 1) % Theme.topicPalette.count }
+            }
+            taken.insert(slot)
+            slots[topic.lowercased()] = slot
+        }
+        if sorted != topics { topics = sorted }
+        if slots != topicSlots { topicSlots = slots }
+    }
+
+    func color(ofTopic topic: String) -> Color {
+        Theme.topicPalette[topicSlots[topic.lowercased()] ?? Theme.topicSlot(topic)]
+    }
+
+    /// The topic filter in effect: it lapses once no open task has that topic any more.
+    var activeTopic: String? {
+        guard let filter = topicFilter else { return nil }
+        let inUse = tasks.contains { !$0.isCompleted && $0.track.topic?.caseInsensitiveCompare(filter) == .orderedSame }
+        return inUse ? filter : nil
+    }
+
+    func setTopicFilter(_ topic: String?) { topicFilter = topic }
+
+    private func matches(_ task: GTask, topic filter: String?) -> Bool {
+        guard let filter else { return true }
+        return topic(of: task)?.caseInsensitiveCompare(filter) == .orderedSame
+    }
+
+    /// The name as already spelled on another task ("spotter" → "Spotter"), else as typed.
+    private func canonicalTopic(_ name: String?) -> String? {
+        guard let name = Topic.normalize(name) else { return nil }
+        return topics.first { $0.caseInsensitiveCompare(name) == .orderedSame } ?? name
+    }
+
+    /// A section split by topic, in alphabetical order, tasks without a topic last. Nil when the
+    /// section is shown as one list: grouping is off, a topic is filtered, or no open task has a
+    /// topic at all. Now and Later switch together, so one is never a tree next to a flat other.
+    func groups(in section: Bucket) -> [TopicGroup]? {
+        guard groupsByTopic, activeTopic == nil, !topics.isEmpty else { return nil }
+        var byKey: [String: [TaskRowItem]] = [:]
+        var key = ""
+        for item in items(in: section) {
+            if item.depth == 0 { key = topic(of: item.task)?.lowercased() ?? "" }   // subtasks stay with their parent
+            byKey[key, default: []].append(item)
+        }
+        var groups = topics.compactMap { topic in
+            byKey[topic.lowercased()].map { TopicGroup(section: section, topic: topic, items: $0) }
+        }
+        if let untagged = byKey[""] { groups.append(TopicGroup(section: section, topic: nil, items: untagged)) }
+        return groups
     }
 
     /// Now's open tasks (the main list).
     var openItems: [TaskRowItem] { items(in: .now) }
 
+    /// Open tasks of a section, narrowed to the active topic if there is one.
     func items(in bucket: Bucket) -> [TaskRowItem] {
         let open = tasks.filter { !$0.isCompleted }
         let openIDs = Set(open.map(\.id))
+        let filter = activeTopic
         let byPosition: (GTask, GTask) -> Bool = { ($0.position ?? "") < ($1.position ?? "") }
-        let roots = open.filter { ($0.parent == nil || !openIDs.contains($0.parent!)) && self.bucket(of: $0) == bucket }
+        // A task assigned to someone else leaves Now and Later for the Assigned list.
+        let roots = open.filter { ($0.parent == nil || !openIDs.contains($0.parent!)) && self.bucket(of: $0) == bucket
+                                  && $0.track.assignee == nil && self.matches($0, topic: filter) }
             .sorted(by: byPosition)
         let children = Dictionary(grouping: open.filter { $0.parent != nil && openIDs.contains($0.parent!) },
                                   by: { $0.parent! })
@@ -90,6 +199,25 @@ final class TaskStore {
         }
     }
 
+    /// The open tasks assigned to someone else, by person (in name order), each with its
+    /// subtasks, narrowed to the active topic if there is one.
+    var assignedGroups: [(name: String, items: [TaskRowItem])] {
+        let open = tasks.filter { !$0.isCompleted }
+        let filter = activeTopic
+        let byPosition: (GTask, GTask) -> Bool = { ($0.position ?? "") < ($1.position ?? "") }
+        let children = Dictionary(grouping: open.filter { $0.parent != nil }, by: { $0.parent! })
+        var byName: [String: (name: String, items: [TaskRowItem])] = [:]
+        for root in open.filter({ $0.track.assignee != nil && self.matches($0, topic: filter) }).sorted(by: byPosition) {
+            let name = root.track.assigneeName ?? ""
+            let own = (children[root.id] ?? []).filter { $0.track.assignee == nil }.sorted(by: byPosition)
+            byName[name.lowercased(), default: (name, [])].items += [TaskRowItem(task: root, depth: root.parent == nil ? 0 : 0)]
+                + own.map { TaskRowItem(task: $0, depth: 1) }
+        }
+        return byName.values.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    var assignedCount: Int { assignedGroups.reduce(0) { $0 + $1.items.count } }
+
     var completedTasks: [GTask] {
         tasks.filter(\.isCompleted)
             .sorted { ($0.completedDate ?? .distantPast) > ($1.completedDate ?? .distantPast) }
@@ -97,7 +225,7 @@ final class TaskStore {
     }
 
     func count(in bucket: Bucket) -> Int {
-        tasks.lazy.filter { !$0.isCompleted && self.bucket(of: $0) == bucket }.count
+        tasks.lazy.filter { !$0.isCompleted && $0.track.assignee == nil && self.bucket(of: $0) == bucket }.count
     }
 
     /// Open tasks in Now (drives the header stats and the pill).
@@ -116,6 +244,7 @@ final class TaskStore {
         selectedListID = nil
         focusTask = nil
         focusListID = nil
+        topicFilter = nil
         errorMessage = nil
         for key in ["selectedListID", "focusRef"] { UserDefaults.standard.removeObject(forKey: key) }
     }
@@ -143,6 +272,7 @@ final class TaskStore {
         selectedListID = id
         UserDefaults.standard.set(id, forKey: "selectedListID")
         tasks = []
+        topicFilter = nil
         if reload { Task { await refresh() } }
     }
 
@@ -221,12 +351,15 @@ final class TaskStore {
 
     // MARK: - Mutations
 
-    func addTask(title: String, estimate: TimeInterval?, due: Date?) async {
+    /// A task added while a topic is filtered takes that topic, unless another one is given.
+    func addTask(title: String, estimate: TimeInterval?, due: Date?, topic: String? = nil) async {
         guard let listID = selectedListID else { return }
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return }
         var fields: [String: Any] = ["title": title]
-        if let estimate { fields["notes"] = NotesCodec.compose(body: "", track: TrackInfo(estimate: estimate)) }
+        let notes = NotesCodec.compose(body: "", track: TrackInfo(estimate: estimate,
+                                                                 topic: canonicalTopic(topic) ?? activeTopic))
+        if !notes.isEmpty { fields["notes"] = notes }
         if let due { fields["due"] = DueDate.string(from: due) }
         do {
             let created = try await api.insert(in: listID, fields: fields)
@@ -327,19 +460,64 @@ final class TaskStore {
         await setTrack(track, on: tasks.first { $0.id == task.id } ?? task, listID: listID(for: task))
     }
 
+    /// Renames the task; a `#topic` typed in the new title sets the topic instead of staying in it.
     func rename(_ task: GTask, to title: String) async {
-        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty, title != task.title else { return }
-        await mutate(task, listID: listID(for: task), fields: ["title": title]) { $0.title = title }
+        let parsed = Topic.extract(from: title.trimmingCharacters(in: .whitespacesAndNewlines))
+        let title = parsed.title
+        if !title.isEmpty, title != task.title {
+            await mutate(task, listID: listID(for: task), fields: ["title": title]) { $0.title = title }
+        }
+        if let topic = parsed.topic { await setTopic(topic, for: task) }
+    }
+
+    /// Sets the task's topic (nil = none).
+    func setTopic(_ topic: String?, for task: GTask) async {
+        let current = tasks.first { $0.id == task.id } ?? task
+        var track = current.track
+        let topic = canonicalTopic(topic)
+        guard track.topic != topic else { return }
+        track.topic = topic
+        await setTrack(track, on: current, listID: listID(for: task))
+    }
+
+    /// Marks the task as assigned to someone ("Ana Silva <ana.silva@acme.com>", or a name), or
+    /// to nobody (nil). A label of Voilà's own: Google Tasks can't hand a task to another person.
+    func setAssignee(_ assignee: String?, for task: GTask) async {
+        let current = tasks.first { $0.id == task.id } ?? task
+        var track = current.track
+        let assignee = assignee?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let value = (assignee?.isEmpty ?? true) ? nil : assignee
+        guard track.assignee != value else { return }
+        track.assignee = value
+        await setTrack(track, on: current, listID: listID(for: task))
+    }
+
+    /// Replaces the task's note (the text above Voilà's own lines).
+    func setNote(_ body: String, for task: GTask) async {
+        let current = tasks.first { $0.id == task.id } ?? task
+        guard current.noteBody != body else { return }
+        let notes = NotesCodec.compose(body: body, track: current.track)
+        await mutate(current, listID: listID(for: task), fields: ["notes": notes]) { $0.notes = notes }
+    }
+
+    /// The people open tasks are assigned to, by name, each once.
+    var assignees: [String] {
+        var seen = Set<String>()
+        return tasks.filter { !$0.isCompleted }.compactMap { $0.track.assignee }
+            .filter { seen.insert(($0.split(separator: "<").first.map(String.init) ?? $0).trimmingCharacters(in: .whitespaces).lowercased()).inserted }
+            .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
     }
 
     // MARK: - Reordering
 
     func task(withID id: String) -> GTask? { tasks.first { $0.id == id } }
 
-    /// Open siblings in display order; top-level ones are limited to one section (Today or Later).
+    /// Open siblings in display order; top-level ones are limited to one section (Now or Later)
+    /// and to the active topic, so moves go by what is on screen.
     private func openSiblings(parent: String?, in section: Bucket) -> [GTask] {
-        tasks.filter { !$0.isCompleted && $0.parent == parent && (parent != nil || bucket(of: $0) == section) }
+        let filter = activeTopic
+        return tasks.filter { !$0.isCompleted && $0.parent == parent
+                              && (parent != nil || (bucket(of: $0) == section && matches($0, topic: filter))) }
             .sorted { ($0.position ?? "") < ($1.position ?? "") }
     }
 
@@ -348,10 +526,21 @@ final class TaskStore {
     func move(_ task: GTask, before target: GTask) async {
         guard task.id != target.id else { return }
         let section = bucket(of: target)
+        // In the topic tree, dropping a task into another topic's node gives it that topic.
+        if target.parent == nil, groups(in: section) != nil,
+           topic(of: task)?.lowercased() != topic(of: target)?.lowercased() {
+            await setTopic(topic(of: target), for: task)
+        }
         if target.parent == nil, bucket(of: task) != section {
             await setNow(section == .now, for: task)
         }
         await move(task, parent: target.parent, beforeID: target.id, section: section)
+    }
+
+    /// Drop on a topic's node: the task joins that topic (nil = none), in the node's section.
+    func move(_ task: GTask, to group: TopicGroup) async {
+        if bucket(of: task) != group.section { await setNow(group.section == .now, for: task) }
+        await setTopic(group.topic, for: task)
     }
 
     /// Drop below the last task of a section: move to its end (switching Now/Later if needed).
@@ -436,15 +625,19 @@ final class TaskStore {
         selectedListID = "demo"
         tasks = [
             GTask(id: "1", title: "Write Q4 product strategy memo",
-                  notes: notes(TrackInfo(spent: 1500, estimate: 3600, runningSince: now.addingTimeInterval(-642), isNow: true)),
+                  notes: notes(TrackInfo(spent: 1500, estimate: 3600, runningSince: now.addingTimeInterval(-642), isNow: true, topic: "Spotter")),
                   status: "needsAction", due: DueDate.string(from: now), position: "1"),
-            GTask(id: "2", title: "Review design mocks for onboarding", notes: notes(TrackInfo(spent: 2400, estimate: 1800, isNow: true)),
+            GTask(id: "2", title: "Review design mocks for onboarding", notes: notes(TrackInfo(spent: 2400, estimate: 1800, isNow: true, topic: "AgentSpot")),
                   status: "needsAction", due: DueDate.string(from: now.addingTimeInterval(86400 * 3)), position: "2"),
             GTask(id: "2a", title: "Leave feedback in Figma", notes: nil, status: "needsAction", parent: "2", position: "1"),
-            GTask(id: "3", title: "Prep customer demo", notes: "Use the retail dataset\n\n" + notes(TrackInfo(estimate: 2700)),
+            GTask(id: "3", title: "Prep customer demo", notes: "Use the retail dataset\n\n" + notes(TrackInfo(estimate: 2700, topic: "Customer")),
                   status: "needsAction", due: DueDate.string(from: now.addingTimeInterval(86400)), position: "3"),
             GTask(id: "4", title: "Book flights to NYC", notes: nil, status: "needsAction",
                   due: DueDate.string(from: now.addingTimeInterval(-86400)), position: "4"),
+            GTask(id: "7", title: "Benchmark vector index options", notes: notes(TrackInfo(topic: "AgentDB", assignee: "Arjun Patel <arjun.patel@acme.com>")),
+                  status: "needsAction", position: "7"),
+            GTask(id: "8", title: "Draft eval plan for follow-up questions", notes: notes(TrackInfo(estimate: 1800, topic: "Spotter")),
+                  status: "needsAction", position: "8"),
             GTask(id: "5", title: "Reply to Sarah about roadmap", notes: notes(TrackInfo(spent: 600)), status: "completed",
                   completed: ISO8601.format(now.addingTimeInterval(-3600)), position: "5"),
             GTask(id: "6", title: "Expense report", notes: nil, status: "completed",
@@ -452,6 +645,8 @@ final class TaskStore {
         ]
         focusTask = tasks[0]
         focusListID = "demo"
+        // VOILA_DEMO_TOPIC=Spotter starts with that topic filtered.
+        topicFilter = ProcessInfo.processInfo.environment["VOILA_DEMO_TOPIC"]
     }
     #endif
 

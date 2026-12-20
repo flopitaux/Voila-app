@@ -39,21 +39,51 @@ final class MeetingCardController {
     /// How the card answers invitations (nil: no reply buttons).
     var replies: MeetingReplies?
 
+    /// The meetings the card's previous and next buttons step through, in order.
+    var meetingsToStep: (() -> [Meeting])?
+    private var shown: [Meeting] = []
+    private var lastBeside: NSRect?
+
+    /// The meeting before (-1) or after (+1) the one on the card.
+    private func neighbor(_ step: Int) -> Meeting? {
+        let all = (meetingsToStep?() ?? []).sorted { $0.start < $1.start }
+        let keys = Set(shown.map(\.occurrenceKey))
+        guard let first = all.firstIndex(where: { keys.contains($0.occurrenceKey) }),
+              let last = all.lastIndex(where: { keys.contains($0.occurrenceKey) }) else { return nil }
+        let index = step < 0 ? first - 1 : last + 1
+        return all.indices.contains(index) ? all[index] : nil
+    }
+
+    /// Which edge stays put when the card grows: nil for a centered card.
+    private var pinnedEdge: NSRectEdge?
+
     /// `activate`: the user asked for the card (give it keyboard focus) rather than it popping up.
-    func present(_ meetings: [Meeting], activate: Bool) {
+    /// `beside`: the window the card opens next to (the panel, for a meeting the user clicked);
+    /// nil centers it on the screen, as for the card that announces a meeting.
+    func present(_ meetings: [Meeting], activate: Bool, beside: NSRect? = nil) {
         guard !meetings.isEmpty else { return }
         let panel = self.panel ?? MeetingPanel()
         self.panel = panel
-        let card = MeetingCardView(meetings: meetings,
+        shown = meetings
+        lastBeside = beside
+        let previous = neighbor(-1), next = neighbor(1)
+        var card = MeetingCardView(meetings: meetings,
                                    onJoin: { [weak self] meeting in self?.onJoin?(meeting); self?.close() },
                                    onOpenCalendar: { [weak self] meeting in
                                        if let url = meeting.calendarURL { NSWorkspace.shared.open(url) }
                                        self?.close()
                                    },
                                    onClose: { [weak self] in self?.close() })
-        // The monitor you're looking at: the one with the mouse pointer.
+        card.previous = previous
+        card.next = next
+        card.onStep = { [weak self] meeting in
+            guard let self else { return }
+            self.present([meeting], activate: true, beside: self.lastBeside)
+        }
+        // The monitor you're looking at: the panel's for a click in it, else the one with the pointer.
         let mouse = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main
+        let screen = beside.flatMap { anchor in NSScreen.screens.first { $0.frame.intersects(anchor) } }
+            ?? NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
 
         // The card is told how tall it may be, so a long guest list scrolls inside it
@@ -65,9 +95,20 @@ final class MeetingCardController {
         panel.contentView = hosting
         var size = hosting.fittingSize
         size.height = min(size.height, visible.height - 80)
-        // Centered, a little above the middle.
-        let origin = NSPoint(x: visible.midX - size.width / 2,
+        // Centered, a little above the middle; or beside the panel, on the side with room for
+        // it (the wider one when neither has enough), tops aligned.
+        var origin = NSPoint(x: visible.midX - size.width / 2,
                              y: visible.minY + (visible.height - size.height) * 0.6)
+        pinnedEdge = nil
+        if let beside {
+            let gap: CGFloat = 10
+            let roomRight = visible.maxX - beside.maxX, roomLeft = beside.minX - visible.minX
+            let onRight = roomRight >= size.width + gap || (roomLeft < size.width + gap && roomRight >= roomLeft)
+            origin.x = onRight ? min(beside.maxX + gap, visible.maxX - size.width)
+                               : max(beside.minX - gap - size.width, visible.minX)
+            origin.y = min(max(beside.maxY - size.height, visible.minY), visible.maxY - size.height)
+            pinnedEdge = onRight ? .minX : .maxX
+        }
         panel.setFrame(NSRect(origin: origin, size: size), display: true)
         panel.invalidateShadow()
         if activate { panel.makeKeyAndOrderFront(nil) } else { panel.orderFrontRegardless() }
@@ -100,13 +141,18 @@ final class MeetingCardController {
     }
 
     private func watchTitles(_ directory: DirectoryStore, generation: Int) {
-        withObservationTracking { _ = directory.titles; _ = directory.photos } onChange: { [weak self] in
+        withObservationTracking { _ = directory.titles; _ = directory.photos; _ = directory.countries } onChange: { [weak self] in
             Task { @MainActor in
                 guard let self, generation == self.trackGeneration,
                       let panel = self.panel, panel.isVisible, let view = panel.contentView else { return }
                 let size = view.fittingSize
                 let frame = panel.frame
-                panel.setFrame(NSRect(x: frame.midX - size.width / 2, y: frame.maxY - size.height,
+                let x = switch self.pinnedEdge {
+                case .minX: frame.minX
+                case .maxX: frame.maxX - size.width
+                default: frame.midX - size.width / 2
+                }
+                panel.setFrame(NSRect(x: x, y: frame.maxY - size.height,
                                       width: size.width, height: size.height), display: true, animate: true)
                 panel.invalidateShadow()
                 self.watchTitles(directory, generation: generation)
@@ -141,8 +187,30 @@ struct MeetingCardView: View {
     var onJoin: (Meeting) -> Void
     var onOpenCalendar: (Meeting) -> Void
     var onClose: () -> Void
+    /// The meetings just before and after this one, and what going to one does.
+    var previous: Meeting? = nil
+    var next: Meeting? = nil
+    var onStep: ((Meeting) -> Void)? = nil
 
     private static let columnWidth: CGFloat = 460
+
+    private func stepButton(_ meeting: Meeting?, symbol: String, word: String, key: KeyEquivalent) -> some View {
+        Button { if let meeting { onStep?(meeting) } } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(Theme.soft)
+                .frame(width: 28, height: 28)
+                .background(.primary.opacity(0.08), in: Circle())
+                .contentShape(Circle())
+                .opacity(meeting == nil ? 0.35 : 1)
+        }
+        .buttonStyle(.plain)
+        .disabled(meeting == nil)
+        .pointerStyle(meeting == nil ? .default : .link)
+        .keyboardShortcut(key, modifiers: .command)
+        .help(meeting.map { "\(word) meeting: \($0.title), \($0.start.formatted(.dateTime.weekday(.abbreviated).hour().minute()))" }
+              ?? "No \(word.lowercased()) meeting")
+    }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
@@ -181,7 +249,14 @@ struct MeetingCardView: View {
         }
         .font(.voila(14))
         .overlay(alignment: .topTrailing) {
-            MeetingDetail.closeButton(onClose).padding(meetings.count == 1 ? 14 : 12)
+            HStack(spacing: 6) {
+                if onStep != nil, previous != nil || next != nil {
+                    stepButton(previous, symbol: "chevron.left", word: "Previous", key: .leftArrow)
+                    stepButton(next, symbol: "chevron.right", word: "Next", key: .rightArrow)
+                }
+                MeetingDetail.closeButton(onClose)
+            }
+            .padding(meetings.count == 1 ? 14 : 12)
         }
         .background(WindowDragArea())   // drag the card anywhere by its empty areas
         .background(Theme.background, in: shape)
@@ -259,22 +334,33 @@ private struct MeetingDetail: View {
                     if state.live { LiveDot(isRunning: true, size: 8).frame(width: 14, height: 14) }
                     Text(state.text)
                         .font(.voila(13, .semibold))
-                        .foregroundStyle(state.live ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.secondary))
+                        .foregroundStyle(state.live ? Theme.tintText : Theme.soft)
                     Spacer()
-                    audienceBadge
                 }
             }
-            Text(meeting.title)
-                .font(.voila(stacked ? 21 : 28, .bold))
-                .lineLimit(stacked ? 2 : 3)
-                .fixedSize(horizontal: false, vertical: true)
+            // Internal or external, as an icon in front of the title.
+            HStack(alignment: .firstTextBaseline, spacing: stacked ? 8 : 10) {
+                audienceBadge
+                    .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + (stacked ? 7 : 9) }
+                Text(meeting.title)
+                    .font(.voila(stacked ? 21 : 28, .bold))
+                    .lineLimit(stacked ? 2 : 3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             HStack(spacing: stacked ? 12 : 18) {
-                Label("\(meeting.timeRange) · \(DurationFormat.short(meeting.duration))", systemImage: "clock")
-                if let zone = SecondTimeZone.current {
-                    // The same times in the second time zone of the Meetings settings.
-                    Label("\(SecondTimeZone.time(meeting.start, in: zone)) – \(SecondTimeZone.time(meeting.end, in: zone)) \(SecondTimeZone.short(zone, at: meeting.start))",
-                          systemImage: "globe")
-                        .lineLimit(1)
+                // With other time zones shown, your own time says which country it is too.
+                Label("\(SecondTimeZone.extras.isEmpty ? "" : SecondTimeZone.flag(.current).map { "\($0) " } ?? "")\(meeting.timeRange) · \(DurationFormat.short(meeting.duration))",
+                      systemImage: "clock")
+                    .lineLimit(1).fixedSize()   // never wraps: the location gives way first
+                // The same times in the other time zones of the Meetings settings, each with
+                // its country's flag (a globe for a zone that has none).
+                ForEach(SecondTimeZone.extras, id: \.identifier) { zone in
+                    let times = "\(SecondTimeZone.time(meeting.start, in: zone)) – \(SecondTimeZone.time(meeting.end, in: zone)) \(SecondTimeZone.short(zone, at: meeting.start))"
+                    if let flag = SecondTimeZone.flag(zone) {
+                        Text("\(flag) \(times)").lineLimit(1)
+                    } else {
+                        Label(times, systemImage: "globe").lineLimit(1)
+                    }
                 }
                 if let link = meeting.link, link.service != .other {
                     HStack(spacing: 5) {
@@ -283,29 +369,33 @@ private struct MeetingDetail: View {
                     }
                 }
                 if let location = meeting.location, URL(string: location)?.scheme == nil {
-                    Label(location, systemImage: "mappin.and.ellipse").lineLimit(1)
+                    // With the flag of the country the address or the city names, when it names one.
+                    Label(LocationFlag.flag(for: location).map { "\($0) \(location)" } ?? location,
+                          systemImage: "mappin.and.ellipse").lineLimit(1)
                 }
             }
             .font(.voila(13, .medium))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Theme.soft)
         }
     }
 
-    /// "Internal", or "External · northwind.com" in a warmer color so it stands out.
+    /// A building for a meeting inside your organization, a globe in amber when some guests are
+    /// outside it; the tooltip says which, and names the outside domains.
     @ViewBuilder
     private var audienceBadge: some View {
         if let audience = meeting.audience {
             let outside = audience == .outside
-            let domains = meeting.externalDomains.prefix(2).joined(separator: ", ")
-                + (meeting.externalDomains.count > 2 ? " +\(meeting.externalDomains.count - 2)" : "")
-            Label(outside && !domains.isEmpty ? "External · \(domains)" : audience.rawValue,
-                  systemImage: outside ? "globe" : "building.2")
-                .font(.voila(12, .semibold))
-                .foregroundStyle(outside ? Theme.tint : Color.secondary)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background((outside ? Theme.tint : Color.secondary).opacity(0.14), in: Capsule())
-                .help(outside ? "Some guests are outside your organization" : "Everyone is in your organization")
+            let domains = meeting.externalDomains.prefix(3).joined(separator: ", ")
+                + (meeting.externalDomains.count > 3 ? " +\(meeting.externalDomains.count - 3)" : "")
+            let side: CGFloat = stacked ? 26 : 32
+            Image(systemName: outside ? "globe" : "building.2")
+                .font(.system(size: stacked ? 13 : 16, weight: .semibold))
+                .foregroundStyle(outside ? Theme.warnText : Theme.soft)
+                .frame(width: side, height: side)
+                .background((outside ? Theme.warn : Color.secondary).opacity(0.16), in: Circle())
+                .help(outside ? (domains.isEmpty ? "External: some guests are outside your organization" : "External: guests from \(domains)")
+                              : "Internal: everyone is in your organization")
+                .accessibilityLabel(audience.rawValue)
         }
     }
 
@@ -331,12 +421,12 @@ private struct MeetingDetail: View {
                 if let organizer = meeting.organizer {
                     Text("Organized by \(organizer)")
                         .font(.voila(12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.soft)
                         .lineLimit(1)
                 }
             }
             if meeting.attendees.isEmpty {
-                Text("No guests on this event.").foregroundStyle(.secondary)
+                Text("No guests on this event.").foregroundStyle(Theme.soft)
             } else {
                 // As tall as the guest list when the screen has room; otherwise it scrolls.
                 ViewThatFits(in: .vertical) {
@@ -374,7 +464,7 @@ private struct MeetingDetail: View {
                 peopleBox(meeting.attendees.filter { !$0.isExternal }, title: "Internal", symbol: "building.2",
                           tint: .secondary, withTitles: true)
                 peopleBox(outside, title: "External · \(meeting.externalDomains.prefix(3).joined(separator: ", "))",
-                          symbol: "globe", tint: Theme.tint, withLinkedIn: true)
+                          symbol: "globe", tint: Theme.warn, withLinkedIn: true)
             }
         }
     }
@@ -391,10 +481,10 @@ private struct MeetingDetail: View {
                     Text("\(members.count)").monospacedDigit().opacity(0.6)
                 }
                 .font(.voila(12, .semibold))
-                .foregroundStyle(tint)
+                .foregroundStyle(Theme.readable(tint))
             }
             group(.accepted, in: members, tint: Theme.done, withTitles: withTitles, withLinkedIn: withLinkedIn)
-            group(.tentative, in: members, tint: Theme.tint, withTitles: withTitles, withLinkedIn: withLinkedIn)
+            group(.tentative, in: members, tint: Theme.warn, withTitles: withTitles, withLinkedIn: withLinkedIn)
             group(.declined, in: members, tint: Theme.overdue, withTitles: withTitles, withLinkedIn: withLinkedIn)
             group(.needsAction, in: members, tint: .secondary, withTitles: withTitles, withLinkedIn: withLinkedIn)
         }
@@ -416,7 +506,7 @@ private struct MeetingDetail: View {
                 HStack(spacing: 6) {
                     Image(systemName: response.symbol).foregroundStyle(tint)
                     Text(response.title)
-                    Text("\(members.count)").monospacedDigit().foregroundStyle(.tertiary)
+                    Text("\(members.count)").monospacedDigit().foregroundStyle(Theme.faint)
                 }
                 .font(.voila(13, .semibold))
                 Group {
@@ -425,11 +515,16 @@ private struct MeetingDetail: View {
                         VStack(alignment: .leading, spacing: 7) {
                             ForEach(Array(members.prefix(limit).enumerated()), id: \.offset) { _, member in
                              HStack(spacing: 9) {
-                              Avatar(name: member.isSelf ? "You" : member.name,
+                              // You are listed like everyone else: your own name, picture, title and flag.
+                              Avatar(name: member.isSelf ? (directory?.profile(for: member.email)?.name ?? member.listedName) : member.name,
                                      photo: withTitles ? directory?.photo(for: member.email) : nil, size: 28)
                               VStack(alignment: .leading, spacing: 1) {
                                 HStack(alignment: .center, spacing: 6) {
-                                    Text(member.name).layoutPriority(1)
+                                    // The flag of the country their Google profile places them in, if any.
+                                    if withTitles, let flag = directory?.flag(for: member.email) {
+                                        Text(flag).help("From their Google profile")
+                                    }
+                                    PersonName(member: member, directory: directory).layoutPriority(1)
                                     if withLinkedIn, let url = member.linkedInSearchURL {
                                         Button { NSWorkspace.shared.open(url) } label: {
                                             LinkedInIcon(size: 22).contentShape(Rectangle())
@@ -440,11 +535,11 @@ private struct MeetingDetail: View {
                                     }
                                 }
                                 .lineLimit(1)
-                                // "Senior AI Outcomes Manager • 725 Customer COE", as in Google Calendar.
+                                // "Senior AI Outcomes Manager": the job title, without the department.
                                 if withTitles, let title = directory?.title(for: member.email) {
                                     Text(title)
                                         .font(.voila(11.5))
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(Theme.soft)
                                         .lineLimit(1)
                                         .help(title)
                                 }
@@ -452,7 +547,7 @@ private struct MeetingDetail: View {
                              }
                             }
                             if members.count > limit {
-                                Text("and \(members.count - limit) more").foregroundStyle(.secondary)
+                                Text("and \(members.count - limit) more").foregroundStyle(Theme.soft)
                             }
                         }
                     } else {
@@ -463,7 +558,7 @@ private struct MeetingDetail: View {
                     }
                 }
                 .font(.voila(14))
-                .foregroundStyle(response == .declined ? .secondary : .primary)
+                .foregroundStyle(response == .declined ? AnyShapeStyle(Theme.soft) : AnyShapeStyle(.primary))
                 .padding(.leading, 2)
             }
         }
@@ -487,10 +582,16 @@ private struct MeetingDetail: View {
                 sectionTitle("Description", count: nil)
                 if !meeting.topics.isEmpty { notes(meeting.topics) }
             }
+            if !meeting.links.isEmpty {
+                // The links written in the description, as chips like the attachments.
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(meeting.links.prefix(6), id: \.self) { FileChip(file: $0) }
+                }
+            }
             if !meeting.attachments.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
-                    ForEach(meeting.attachments.prefix(4), id: \.self) { title in
-                        Chip(text: title, systemImage: "paperclip", tint: Theme.tint2).lineLimit(1)
+                    ForEach(meeting.attachedFiles.prefix(4), id: \.self) { file in
+                        FileChip(file: file)
                     }
                     if meeting.attachments.count > 4 {
                         Chip(text: "+\(meeting.attachments.count - 4)")
@@ -519,7 +620,7 @@ private struct MeetingDetail: View {
                 Button { showsPrep = prep } label: {
                     Label(prep ? "Prep notes" : "Description", systemImage: prep ? "note.text" : "text.alignleft")
                         .font(.voila(12, .semibold))
-                        .foregroundStyle(selected ? AnyShapeStyle(Theme.tint2) : AnyShapeStyle(.secondary))
+                        .foregroundStyle(selected ? Theme.tint2Text : Theme.soft)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 5)
                         .background(Theme.tint2.opacity(selected ? 0.18 : 0), in: Capsule())
@@ -537,10 +638,10 @@ private struct MeetingDetail: View {
     private func sectionTitle(_ title: String, count: Int?) -> some View {
         HStack(spacing: 6) {
             Text(title)
-            if let count { Text("\(count)").monospacedDigit().foregroundStyle(.tertiary) }
+            if let count { Text("\(count)").monospacedDigit().foregroundStyle(Theme.faint) }
         }
         .font(.voila(13, .semibold))
-        .foregroundStyle(.secondary)
+        .foregroundStyle(Theme.soft)
     }
 
     // MARK: Reply
@@ -552,7 +653,7 @@ private struct MeetingDetail: View {
         HStack(spacing: 8) {
             if let pending {
                 Text("Google asks once to let Voilà reply for you.")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.soft)
                     .lineLimit(1)
                 Spacer(minLength: 0)
                 pill("Continue in Browser", symbol: "arrow.up.forward", tint: Theme.tint2, selected: true) {
@@ -572,12 +673,12 @@ private struct MeetingDetail: View {
                 cancelReply
             } else {
                 Text(replyError ?? "Going?")
-                    .foregroundStyle(replyError == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(Theme.overdue))
+                    .foregroundStyle(replyError == nil ? Theme.soft : Theme.overdueText)
                     .lineLimit(1)
                     .help(replyError ?? "Your reply to this invitation")
                 Spacer(minLength: 0)
                 pill("Yes", symbol: "checkmark", tint: Theme.done, selected: meeting.myResponse == .accepted) { send(.accepted) }
-                pill("Maybe", symbol: "questionmark", tint: Theme.tint, selected: meeting.myResponse == .tentative) { send(.tentative) }
+                pill("Maybe", symbol: "questionmark", tint: Theme.warn, selected: meeting.myResponse == .tentative) { send(.tentative) }
                 pill("No", symbol: "xmark", tint: Theme.overdue, selected: meeting.myResponse == .declined) {
                     replyError = nil
                     declining = true
@@ -598,10 +699,10 @@ private struct MeetingDetail: View {
                 Image(systemName: symbol).font(.system(size: 10, weight: .bold))
                 Text(title)
             }
-            .foregroundStyle(selected ? AnyShapeStyle(.white) : AnyShapeStyle(tint))
+            .foregroundStyle(selected ? Color.white : Theme.readable(tint))
             .padding(.horizontal, 13)
             .frame(height: 30)
-            .background(selected ? AnyShapeStyle(tint) : AnyShapeStyle(tint.opacity(0.14)), in: Capsule())
+            .background(selected ? AnyShapeStyle(tint) : AnyShapeStyle(tint.opacity(0.18)), in: Capsule())
             .contentShape(Capsule())
         }
     }
@@ -613,7 +714,7 @@ private struct MeetingDetail: View {
         } label: {
             Image(systemName: "arrow.uturn.backward")
                 .font(.system(size: 11, weight: .bold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.soft)
                 .frame(width: 30, height: 30)
                 .background(.primary.opacity(0.08), in: Circle())
                 .contentShape(Circle())
@@ -688,7 +789,7 @@ private struct MeetingDetail: View {
         Button(action: action) {
             Image(systemName: "xmark")
                 .font(.system(size: 11, weight: .bold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.soft)
                 .frame(width: 28, height: 28)
                 .background(.primary.opacity(0.08), in: Circle())
                 .contentShape(Circle())
@@ -734,7 +835,7 @@ private struct TopicsText: View {
                         .padding(.top, index == 0 ? 0 : 8)
                 case .bullet(let item):
                     HStack(alignment: .firstTextBaseline, spacing: 7) {
-                        Text("•").foregroundStyle(.secondary)
+                        Text("•").foregroundStyle(Theme.soft)
                         Text(item).fixedSize(horizontal: false, vertical: true)
                     }
                 case .body(let content):
@@ -747,5 +848,58 @@ private struct TopicsText: View {
         .font(.voila(14))
         .lineSpacing(3)
         .textSelection(.enabled)
+    }
+}
+
+/// An attached file: its type as an icon and a word ("Sheet"), then its title. A click opens it.
+private struct FileChip: View {
+    var file: Meeting.File
+    @State private var hovering = false
+
+    /// Each type its colour, as people know them: blue documents, green sheets, yellow slides, red PDFs.
+    private var tint: Color {
+        switch file.kind {
+        case .document: Color(red: 0.26, green: 0.52, blue: 0.96)
+        case .sheet: Theme.done
+        case .slides: Color(red: 0.95, green: 0.70, blue: 0.16)
+        case .pdf: Theme.overdue
+        case .form: Theme.tint2
+        default: Theme.tint2
+        }
+    }
+    private var ink: Color {
+        switch file.kind {
+        case .document: Color(nsColor: NSColor(name: "VoilaDocText") {
+            $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(srgbRed: 0.55, green: 0.73, blue: 1, alpha: 1)
+                                                                : NSColor(srgbRed: 0.10, green: 0.35, blue: 0.75, alpha: 1) })
+        case .slides: Color(nsColor: NSColor(name: "VoilaSlidesText") {
+            $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(srgbRed: 0.97, green: 0.78, blue: 0.35, alpha: 1)
+                                                                : NSColor(srgbRed: 0.50, green: 0.33, blue: 0.02, alpha: 1) })
+        default: Theme.readable(tint)
+        }
+    }
+
+    var body: some View {
+        Button {
+            if let url = file.url { NSWorkspace.shared.open(url) }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: file.kind.symbol)
+                Text(file.kind.rawValue).fontWeight(.bold)
+                Text(file.title).lineLimit(1).truncationMode(.middle).underline(hovering && file.url != nil)
+                if file.url != nil { Image(systemName: "arrow.up.forward").font(.system(size: 8, weight: .bold)).opacity(0.7) }
+            }
+            .font(.voila(11, .semibold))
+            .foregroundStyle(ink)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(tint.opacity(hovering && file.url != nil ? 0.26 : 0.16), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(file.url == nil)
+        .pointerStyle(file.url == nil ? .default : .link)
+        .onHover { hovering = $0 }
+        .help(file.url == nil ? file.title : "Open \(file.title)")
     }
 }

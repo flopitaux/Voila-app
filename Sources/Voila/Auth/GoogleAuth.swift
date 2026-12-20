@@ -50,7 +50,17 @@ final class GoogleAuth {
     private(set) var isSigningIn = false
     /// False for accounts connected before Voilà asked for the calendar (or when the user
     /// unticked it on Google's consent screen): the Today view then offers to connect it.
-    private(set) var hasCalendarAccess = UserDefaults.standard.bool(forKey: "calendarGranted")
+    private(set) var hasCalendarAccess: Bool
+
+    /// The scope asked of the other Google account whose calendar is copied (Settings ▸ Sync):
+    /// reading the events of the calendars it owns, nothing else.
+    static let syncSourceScope = "https://www.googleapis.com/auth/calendar.events.owned.readonly"
+
+    /// Which stored account this is: "" for the user's main one, "sync" for the other account.
+    private let account: String
+    /// The permissions this account is asked for.
+    private let requestedScope: String
+    private func key(_ name: String) -> String { account.isEmpty ? name : "\(account).\(name)" }
 
     private var refreshToken: String?
     private var accessToken: String?
@@ -63,7 +73,13 @@ final class GoogleAuth {
     /// True when the OAuth client ships inside the app bundle, so users never have to enter it.
     let isPreconfigured: Bool
 
-    init() {
+    init(account: String = "", scope: String? = nil) {
+        self.account = account
+        requestedScope = scope ?? Self.scope
+        let prefix = account.isEmpty ? "" : "\(account)."
+        hasCalendarAccess = UserDefaults.standard.bool(forKey: prefix + "calendarGranted")
+        hasReplyAccess = UserDefaults.standard.bool(forKey: prefix + "replyGranted")
+        hasDirectoryAccess = UserDefaults.standard.bool(forKey: prefix + "directoryGranted")
         if let bundled = Self.bundledClient {
             clientID = bundled.id
             clientSecret = bundled.secret
@@ -73,7 +89,7 @@ final class GoogleAuth {
             clientSecret = Keychain.get("clientSecret") ?? ""
             isPreconfigured = false
         }
-        let storedRefresh = Keychain.get("refreshToken")
+        let storedRefresh = Keychain.get(prefix + "refreshToken")
         refreshToken = storedRefresh
         isSignedIn = storedRefresh != nil
     }
@@ -125,11 +141,12 @@ final class GoogleAuth {
             .init(name: "client_id", value: clientID),
             .init(name: "redirect_uri", value: redirectURI),
             .init(name: "response_type", value: "code"),
-            .init(name: "scope", value: Self.scope),
+            .init(name: "scope", value: requestedScope),
             .init(name: "code_challenge", value: challenge),
             .init(name: "code_challenge_method", value: "S256"),
             .init(name: "access_type", value: "offline"),
-            .init(name: "prompt", value: "consent"),
+            // The other account is picked on Google's page, not assumed to be the browser's current one.
+            .init(name: "prompt", value: account.isEmpty ? "consent" : "select_account consent"),
             .init(name: "state", value: state),
         ]
         NSWorkspace.shared.open(comps.url!)
@@ -148,7 +165,7 @@ final class GoogleAuth {
         ])
         guard let refresh = token.refresh_token else { throw AuthError.noRefreshToken }
         refreshToken = refresh
-        Keychain.set(refresh, for: "refreshToken")
+        Keychain.set(refresh, for: key("refreshToken"))
         accessToken = token.access_token
         expiry = Date().addingTimeInterval(TimeInterval(token.expires_in ?? 3600))
         let granted = Set(token.scope?.split(separator: " ").map(String.init) ?? [])
@@ -160,25 +177,25 @@ final class GoogleAuth {
     }
 
     /// Whether Voilà may answer invitations (Yes / Maybe / No on the meeting card).
-    private(set) var hasReplyAccess = UserDefaults.standard.bool(forKey: "replyGranted")
+    private(set) var hasReplyAccess: Bool
 
     func setReplyAccess(_ granted: Bool) {
         hasReplyAccess = granted
-        UserDefaults.standard.set(granted, forKey: "replyGranted")
+        UserDefaults.standard.set(granted, forKey: key("replyGranted"))
     }
 
     /// Whether colleagues' job titles can be looked up (not granted, unticked, or blocked by the
     /// organization: the card then simply shows names).
-    private(set) var hasDirectoryAccess = UserDefaults.standard.bool(forKey: "directoryGranted")
+    private(set) var hasDirectoryAccess: Bool
 
     func setDirectoryAccess(_ granted: Bool) {
         hasDirectoryAccess = granted
-        UserDefaults.standard.set(granted, forKey: "directoryGranted")
+        UserDefaults.standard.set(granted, forKey: key("directoryGranted"))
     }
 
     func setCalendarAccess(_ granted: Bool) {
         hasCalendarAccess = granted
-        UserDefaults.standard.set(granted, forKey: "calendarGranted")
+        UserDefaults.standard.set(granted, forKey: key("calendarGranted"))
     }
 
     func cancelSignIn() {
@@ -196,7 +213,7 @@ final class GoogleAuth {
         refreshToken = nil
         accessToken = nil
         expiry = .distantPast
-        Keychain.set(nil, for: "refreshToken")
+        Keychain.set(nil, for: key("refreshToken"))
         setCalendarAccess(false)
         setDirectoryAccess(false)
         setReplyAccess(false)

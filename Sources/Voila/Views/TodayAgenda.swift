@@ -7,7 +7,13 @@ struct TodayAgenda: View {
     /// Days ahead of today. Other days are a peek: the view opens on today every time.
     @State private var dayOffset: Int
 
-    init(dayOffset: Int = 0) { _dayOffset = State(initialValue: dayOffset) }
+    /// The whole day at once, with nothing to unfold: for the panel that shows only the calendar.
+    var showsAll = false
+
+    init(dayOffset: Int = 0, showsAll: Bool = false) {
+        _dayOffset = State(initialValue: dayOffset)
+        self.showsAll = showsAll
+    }
 
     private var showsToday: Bool { dayOffset == 0 }
 
@@ -27,9 +33,13 @@ struct TodayAgenda: View {
         let calendar = model.calendar
         let day = Calendar.current.date(byAdding: .day, value: dayOffset, to: now) ?? now
         let meetings = calendar.meetings(on: day)
+        let issues = model.showsCalendar && calendar.hasLoaded ? calendar.issues(now: now) : []
         VStack(spacing: 6) {
             // Today the count is what is left of the day.
             header(day: day, count: meetings.filter { !$0.isDeclined && (!showsToday || $0.end > now) }.count)
+
+            // What is worth a look in the coming days, whichever day is shown.
+            if !issues.isEmpty { IssuesRow(issues: issues) }
 
             if !model.showsCalendar {
                 ConnectCalendarCard()
@@ -42,7 +52,7 @@ struct TodayAgenda: View {
             } else {
                 // Today, meetings that are over are left out (the menu bar timeline keeps them).
                 let remaining = showsToday ? meetings.filter { $0.end > now } : meetings
-                let shown = expanded ? remaining : compact(remaining, now: now)
+                let shown = expanded || showsAll ? remaining : compact(remaining, now: now)
                 // The "now" line sits before the first meeting still to come (or stands alone when
                 // the day is over), unless a meeting is on: its own row is highlighted instead.
                 let showsNow = showsToday && calendar.current(at: now) == nil
@@ -55,10 +65,11 @@ struct TodayAgenda: View {
                     } else if let gap = gaps[meeting.occurrenceKey] {
                         FreeTimeRow(start: gap.start, duration: gap.duration)
                     }
-                    MeetingRow(meeting: meeting, now: now)
+                    MeetingRow(meeting: meeting, now: now,
+                               warnings: issues.filter { $0.meeting.occurrenceKey == meeting.occurrenceKey })
                 }
                 if showsNow && nextIndex == nil { NowLine(now: now, next: nil) }
-                if remaining.count > compact(remaining, now: now).count {
+                if !showsAll, remaining.count > compact(remaining, now: now).count {
                     moreButton(hidden: remaining.count - shown.count)
                 }
             }
@@ -253,6 +264,7 @@ private struct MeetingRow: View {
     @Environment(AppModel.self) private var model
     var meeting: Meeting
     var now: Date
+    var warnings: [MeetingIssue] = []
     @State private var hovering = false
 
     private var isOngoing: Bool { meeting.isOngoing(at: now) && !meeting.isDeclined }
@@ -270,7 +282,9 @@ private struct MeetingRow: View {
         var parts: [String] = []
         if let audience = meeting.audience { parts.append(audience.rawValue) }
         if let link = meeting.link, link.service != .other { parts.append(link.service.rawValue) }
-        else if let location = meeting.location { parts.append(location) }
+        else if let location = meeting.location {
+            parts.append(LocationFlag.flag(for: location).map { "\($0) \(location)" } ?? location)
+        }
         let others = meeting.attendees.filter { !$0.isSelf }.count
         if others > 0 { parts.append(others == 1 ? meeting.attendees.first { !$0.isSelf }!.name : "\(others) people") }
         return parts.joined(separator: " · ")
@@ -294,10 +308,18 @@ private struct MeetingRow: View {
                 .padding(.vertical, 1)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(meeting.title)
-                    .font(.voila(13, .medium))
-                    .strikethrough(meeting.isDeclined)
-                    .lineLimit(1)
+                HStack(spacing: 4) {
+                    Text(meeting.title)
+                        .font(.voila(13, .medium))
+                        .strikethrough(meeting.isDeclined)
+                        .lineLimit(1)
+                    if !warnings.isEmpty {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 10))
+                            .foregroundStyle(Theme.warnText)
+                            .help(warnings.map(\.text).joined(separator: "\n"))
+                    }
+                }
                 if !subtitle.isEmpty {
                     HStack(spacing: 4) {
                         // The service's own icon, when its app is installed.
@@ -407,5 +429,66 @@ private struct ConnectCalendarCard: View {
         .padding(14)
         .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.cardStroke))
+    }
+}
+
+/// "3 things to check": opens the list of what is worth a look before the coming meetings.
+private struct IssuesRow: View {
+    @Environment(AppModel.self) private var model
+    var issues: [MeetingIssue]
+    @State private var showsList = false
+
+    var body: some View {
+        Button { showsList = true } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 10))
+                Text(issues.count == 1 ? "1 thing to check" : "\(issues.count) things to check")
+                Spacer()
+                Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).opacity(0.6)
+            }
+            .font(.voila(12, .semibold))
+            .foregroundStyle(Theme.warnText)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Theme.warn.opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .pointerStyle(.link)
+        .popover(isPresented: $showsList, arrowEdge: .trailing) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(issues) { issue in
+                        HStack(alignment: .top, spacing: 9) {
+                            Image(systemName: issue.kind.symbol).frame(width: 18).foregroundStyle(Theme.warnText).padding(.top, 1)
+                            Button {
+                                showsList = false
+                                model.showMeeting(issue.meeting)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(issue.meeting.title).font(.voila(13, .semibold)).lineLimit(1)
+                                    Text("\(issue.meeting.start.formatted(.dateTime.weekday(.abbreviated).hour().minute())) · \(issue.text)")
+                                        .font(.voila(11)).foregroundStyle(Theme.soft).lineLimit(2)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .pointerStyle(.link)
+                            .help("Open the meeting")
+                            Button("Ignore") { model.calendar.ignore(issue) }
+                                .controlSize(.small)
+                                .help("Hide this for this meeting")
+                        }
+                    }
+                }
+                .padding(14)
+            }
+            .frame(width: 360)
+            .frame(maxHeight: 420)
+            .fixedSize(horizontal: false, vertical: true)
+            .background(Theme.background.padding(-80))
+        }
     }
 }

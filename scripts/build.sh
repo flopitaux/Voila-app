@@ -30,20 +30,18 @@ mkdir -p "$APP/Contents/Frameworks"
 ditto "$BIN/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 
-if [ ! -f build/AppIcon.icns ] && [ -f assets/logo/Voila.icns ]; then
-  mkdir -p build && cp assets/logo/Voila.icns build/AppIcon.icns
+# The icon is an Icon Composer file (assets/logo/AppIcon.icon): macOS draws its Default, Dark,
+# Clear and Tinted styles from the same layers. actool compiles it into Assets.car, plus a flat
+# AppIcon.icns for older systems and the DMG. Compiled again only when the icon changes.
+ICON=assets/logo/AppIcon.icon
+if [ ! -f build/icon/Assets.car ] || [ -n "$(find "$ICON" -newer build/icon/Assets.car -print -quit)" ]; then
+  echo "▸ Compiling icon"
+  rm -rf build/icon && mkdir -p build/icon
+  xcrun actool "$ICON" --compile build/icon --app-icon AppIcon --platform macosx \
+    --minimum-deployment-target 26.0 --output-partial-info-plist build/icon/partial.plist >/dev/null
+  cp build/icon/AppIcon.icns build/AppIcon.icns
 fi
-if [ ! -f build/AppIcon.icns ]; then
-  echo "▸ Rendering icon"
-  ICONSET=build/AppIcon.iconset
-  mkdir -p "$ICONSET"
-  swift scripts/make_icon.swift build/icon_1024.png
-  for s in 16 32 128 256 512; do
-    sips -z $s $s build/icon_1024.png --out "$ICONSET/icon_${s}x${s}.png" >/dev/null
-    sips -z $((s*2)) $((s*2)) build/icon_1024.png --out "$ICONSET/icon_${s}x${s}@2x.png" >/dev/null
-  done
-  iconutil -c icns "$ICONSET" -o build/AppIcon.icns
-fi
+cp build/icon/Assets.car "$APP/Contents/Resources/Assets.car"
 cp build/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 
 # Embed the Google OAuth client so users only click "Connect". The JSON stays out of git.
