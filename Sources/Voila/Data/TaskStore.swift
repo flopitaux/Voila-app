@@ -375,6 +375,8 @@ final class TaskStore {
         guard let listID = selectedListID else { return }
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return }
+        Analytics.track("task_added", ["column": .word(assignee != nil ? "assigned" : isNow ? "now" : "later"),
+                                       "has_estimate": .flag(estimate != nil), "has_due": .flag(due != nil)])
         var fields: [String: Any] = ["title": title]
         let assignee = assignee?.trimmingCharacters(in: .whitespacesAndNewlines)
         let notes = NotesCodec.compose(body: "", track: TrackInfo(estimate: estimate, isNow: isNow,
@@ -392,6 +394,7 @@ final class TaskStore {
     }
 
     func start(_ task: GTask) async {
+        Analytics.track("task_started")
         let listID = listID(for: task)
         if let current = focusTask, current.id != task.id, current.track.isRunning, let currentList = focusListID {
             await setTrack(current.track.paused(), on: current, listID: currentList)
@@ -420,6 +423,7 @@ final class TaskStore {
     }
 
     func complete(_ task: GTask) async {
+        Analytics.track("task_completed", ["had_estimate": .flag(task.track.estimate != nil), "was_tracked": .flag(task.track.spent > 0)])
         let listID = listID(for: task)
         var track = task.track.paused()
         track.isNow = false     // done: no longer active

@@ -174,6 +174,7 @@ final class GoogleAuth {
         setDirectoryAccess(token.scope?.contains(Self.directoryScope) ?? false)
         setReplyAccess(canReply)
         isSignedIn = true
+        Analytics.track("signed_in", ["calendar": .flag(hasCalendarAccess), "directory": .flag(hasDirectoryAccess)])
     }
 
     /// Whether Voilà may answer invitations (Yes / Maybe / No on the meeting card).

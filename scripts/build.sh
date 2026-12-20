@@ -30,6 +30,13 @@ mkdir -p "$APP/Contents/Frameworks"
 ditto "$BIN/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 
+# Anonymous usage statistics (PostHog): the project key comes from PostHogKey.txt (git-ignored)
+# or $POSTHOG_KEY. Without one, the app sends nothing and hides the switch.
+POSTHOG_KEY="${POSTHOG_KEY:-$(cat PostHogKey.txt 2>/dev/null | tr -d '[:space:]' || true)}"
+if [ -n "$POSTHOG_KEY" ]; then
+  /usr/libexec/PlistBuddy -c "Add :PostHogKey string $POSTHOG_KEY" "$APP/Contents/Info.plist"
+fi
+
 # The icon is an Icon Composer file (assets/logo/AppIcon.icon): macOS draws its Default, Dark,
 # Clear and Tinted styles from the same layers. actool compiles it into Assets.car, plus a flat
 # AppIcon.icns for older systems and the DMG. Compiled again only when the icon changes.

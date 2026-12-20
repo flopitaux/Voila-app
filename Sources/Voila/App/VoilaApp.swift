@@ -164,6 +164,11 @@ final class AppModel {
 
     func launch() {
         if !isDemo { updater.start() }
+        trackOpened()
+        analyticsTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in Analytics.flush() }
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
+            Analytics.flush()
+        }
         NSApp.appearance = appearance.nsAppearance
         clockTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -312,7 +317,24 @@ final class AppModel {
         }
     }
 
+    @ObservationIgnored private var analyticsTimer: Timer?
+
+    /// One "app_opened" per launch, with which options are on (yes/no only).
+    private func trackOpened() {
+        Analytics.track("app_opened", [
+            "signed_in": .flag(auth.isSignedIn),
+            "focus_protection": .flag(calendar.focus.isOn),
+            "calendar_sync": .flag(calendar.sync.isOn),
+            "task_blocks": .flag(calendar.schedulesTasks),
+            "one_on_one_agenda": .flag(AgendaStore.shared.isOn),
+            "prep_reminder": .flag(sendsPrepReminder),
+            "morning_digest": .flag(sendsDigest),
+            "extra_time_zones": .count(calendar.extraTimeZones.count),
+        ])
+    }
+
     func signOut() {
+        Analytics.track("signed_out")
         refreshLoop?.cancel()
         meetingAlarm?.cancel()
         meetingCard.close()
@@ -381,6 +403,7 @@ final class AppModel {
 
     /// Opens the Settings window, or brings it back to the front.
     func showSettings() {
+        Analytics.track("window_opened", ["window": .word("settings")])
         if settingsWindow == nil {
             // The window follows the tab's height (see `fit`).
             let content = NSHostingController(rootView: SettingsView().environment(self).font(.voila(13))
@@ -421,6 +444,7 @@ final class AppModel {
 
     /// Opens the Tasks window: Now, Later and Completed side by side, with room to work.
     func showTasksBoard() {
+        Analytics.track("window_opened", ["window": .word("tasks")])
         if tasksWindow == nil {
             let window = NSWindow(contentViewController: NSHostingController(rootView: TasksBoard().environment(self).font(.voila(13))))
             window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
@@ -437,6 +461,7 @@ final class AppModel {
 
     /// Opens the Insights window (where the week went, and the 1:1s), or brings it back to the front.
     func showInsights() {
+        Analytics.track("window_opened", ["window": .word("insights")])
         // A fresh window each time, so the figures are read again.
         insightsWindow?.close()
         let content = NSHostingController(rootView: InsightsView().environment(self).font(.voila(13))
@@ -648,6 +673,7 @@ final class AppModel {
 
     /// Puts a task on the calendar at `start` (the next free slot when nil), never longer than `limit`.
     func schedule(taskID: String, at start: Date? = nil, limit: TimeInterval? = nil) {
+        Analytics.track("task_time_held", ["picked_slot": .flag(start != nil)])
         guard canScheduleTasks, let task = store.task(withID: taskID), !task.isCompleted else { return }
         var length = blockLength(for: task)
         if let limit { length = max(15 * 60, min(length, limit)) }
@@ -727,6 +753,7 @@ final class AppModel {
 
     /// Opens the meeting in its app or the browser. Joining means the task at hand stops.
     func join(_ meeting: Meeting) {
+        Analytics.track("meeting_joined", ["external": .flag(meeting.audience == .outside)])
         pauseRunningTask()
         meeting.link?.open()
     }

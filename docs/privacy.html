@@ -19,12 +19,12 @@
 
     <article class="doc">
       <h1>Privacy Policy</h1>
-      <p class="updated">Effective December 5, 2026</p>
+      <p class="updated">Effective December 19, 2026</p>
 
       <p>Voilà (“the app”) is a macOS application, published by Francois Lopitaux (“we”), that displays and manages your Google Tasks. This policy explains what data the app accesses, how it is used and stored, and the choices you have.</p>
 
       <div class="callout">
-        <strong>In short:</strong> Voilà runs on your Mac and sends your Google data only to Google. There is no Voilà server. We never receive, collect, sell or share your data, and there are no ads, analytics or trackers.
+        <strong>In short:</strong> Voilà runs on your Mac and sends your Google data only to Google. There is no Voilà server. We never receive, collect, sell or share your Google data, and there are no ads. The app sends anonymous usage statistics (which features are used, never their content), which you can turn off in Settings.
       </div>
 
       <h2>1. Data the app accesses</h2>
@@ -58,10 +58,11 @@
       <p>Your Google data travels directly between your Mac and Google's servers over encrypted HTTPS. The sign-in uses Google's recommended method for desktop apps (OAuth 2.0 with PKCE).</p>
 
       <h2>4. Sharing and transfer</h2>
-      <p>We do not sell, rent, transfer or share your data with anyone. The app sends your Google data only to Google, to provide the features above. Two things leave your Mac for another destination, and only as described here:</p>
+      <p>We do not sell, rent, transfer or share your data with anyone. The app sends your Google data only to Google, to provide the features above. Three things leave your Mac for another destination, and only as described here:</p>
       <ul>
         <li><strong>Links you choose to open.</strong> In the meeting card, the LinkedIn button next to an outside guest opens a LinkedIn people search in your browser with that guest's name and company name (taken from their email domain), and the Join button opens the meeting's link in its app or in your browser. This happens only when you click the button; LinkedIn or the meeting provider then handles the request under its own privacy policy.</li>
         <li><strong>Update checks.</strong> Voilà checks for new versions by downloading a public file from its website (hosted by GitHub Pages) and downloads updates from GitHub. These requests contain no Google data and nothing about your tasks, calendar or account; like any web request, they reveal your IP address to GitHub. You can turn off automatic checks in the ⋯ menu.</li>
+        <li><strong>Anonymous usage statistics.</strong> To learn which features are used, Voilà sends usage events to PostHog (PostHog Inc., servers in the United States). An event is a name such as “task completed” or “Insights opened”, a few yes/no or numeric details (for example whether a task had an estimate, or which options are switched on), the app version, the macOS version and a random identifier created on your Mac. Events never contain Google user data: no task or meeting title, note, name, email address, link, calendar content or account identifier. The random identifier is not linked to your Google account. Like any web request, sending them reveals your IP address to PostHog; the app asks PostHog not to derive a location from it and no profile of you is created. You can turn this off at any time in Settings → General → Privacy (“Share anonymous usage statistics”); turning it off stops sending and deletes the identifier from your Mac.</li>
       </ul>
 
       <h2>5. Google API Services User Data Policy</h2>

@@ -994,6 +994,7 @@ final class CalendarStore {
     /// Answers an invitation (Yes / Maybe / No, with an optional note for the organizer). The
     /// list shows the new reply at once and goes back to the old one if Google refuses it.
     func reply(_ response: Meeting.Response, comment: String, to meeting: Meeting, offline: Bool = false) async throws {
+        if !offline { Analytics.track("invitation_answered", ["with_note": .flag(!comment.isEmpty)]) }
         guard let me = meeting.attendees.first(where: \.isSelf), offline || me.email != nil else { throw ReplyError() }
         func apply(_ response: Meeting.Response) {
             guard let index = meetings.firstIndex(where: { $0.occurrenceKey == meeting.occurrenceKey }) else { return }

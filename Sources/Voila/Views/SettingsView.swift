@@ -15,6 +15,7 @@ struct SettingsView: View {
         $0.rawValue.lowercased() == ProcessInfo.processInfo.environment["VOILA_DEMO_SETTINGS"]
     } ?? .general
     @State private var domains = ""
+    @State private var sharesUsage = Analytics.isOn
     @FocusState private var editingDomains: Bool
     @State private var confirmingReplace = false
 
@@ -111,6 +112,12 @@ struct SettingsView: View {
                     .disabled(!updater.checksAutomatically)
                 Button("Check for Updates…") { updater.checkForUpdates() }
                     .disabled(!updater.canCheckForUpdates)
+            }
+        }
+        if Analytics.isAvailable {
+            section("Privacy") {
+                Toggle("Share anonymous usage statistics", isOn: Binding(get: { sharesUsage }, set: { sharesUsage = $0; Analytics.setOn($0) }))
+                note("Helps improve Voilà: which features are used and on which version, with a random ID for this Mac. Never your tasks, meetings, names or email addresses.")
             }
         }
         section("Morning Digest") {

@@ -5,3 +5,4 @@ GoogleOAuthClient.json
 client_secret*.json
 dist/
 .claude/
+PostHogKey.txt
