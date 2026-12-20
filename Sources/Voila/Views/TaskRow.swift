@@ -396,6 +396,13 @@ struct TaskRow: View {
         if track.spent > 0 {
             Button("Reset Tracked Time") { Task { await store.resetTime(for: task) } }
         }
+        if model.canScheduleTasks, !task.isCompleted {
+            if let block = model.calendar.block(forTask: task.id) {
+                Button("Remove from Calendar (\(AppModel.slotLabel(block.start)))") { model.unschedule(taskID: task.id) }
+            } else {
+                Button("Hold Time in Next Free Slot") { model.schedule(taskID: task.id) }
+            }
+        }
         Divider()
         Button("Rename") { beginEdit() }
         Button("Delete", role: .destructive) { Task { await store.delete(task) } }

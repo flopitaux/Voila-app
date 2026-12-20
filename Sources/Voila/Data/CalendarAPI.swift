@@ -43,6 +43,8 @@ struct GEvent: Decodable {
     static let colorMarker = "voilaColor"
     /// The private property that marks a focus block Voilà created.
     static let focusMarker = "voilaFocus"
+    /// On a block that holds time for a task: the task's id.
+    static let taskMarker = "voilaTask"
     /// On a block copied from the other Google account: the source event and what Voilà set.
     static let syncMarker = "voilaSync"
     /// "1" on every copied block, so they can be listed on their own.
@@ -176,6 +178,20 @@ final class CalendarAPI {
         return try JSONDecoder().decode(GEvent.self, from: await get("calendars/primary/events/\(eventID)", query: [:], patch: body))
     }
 
+    // MARK: Time held for a task
+
+    /// Creates a block with nobody invited that holds time for a task.
+    func createTaskBlock(title: String, taskID: String, start: Date, end: Date) async throws -> GEvent {
+        func when(_ date: Date) -> [String: String] {
+            ["dateTime": ISO8601.format(date), "timeZone": TimeZone.current.identifier]
+        }
+        let body = try JSONSerialization.data(withJSONObject: [
+            "summary": title, "start": when(start), "end": when(end),
+            "extendedProperties": ["private": [GEvent.taskMarker: taskID]],
+        ])
+        return try JSONDecoder().decode(GEvent.self, from: await get("calendars/primary/events", query: [:], patch: body, method: "POST"))
+    }
+
     // MARK: Blocks copied from the other account
 
     /// What a copied block is made of.
@@ -202,7 +218,8 @@ final class CalendarAPI {
             "transparency": block.isFree ? "transparent" : "opaque",
             "reminders": ["useDefault": false],
             "extendedProperties": ["private": [
-                GEvent.syncMarker: Meeting.syncMarker(source: block.source, start: block.start, end: block.end, title: block.title),
+                GEvent.syncMarker: Meeting.syncMarker(source: block.source, start: block.start, end: block.end, title: block.title,
+                                                       allDay: block.isAllDay),
                 GEvent.syncFlag: "1",
             ]],
         ])

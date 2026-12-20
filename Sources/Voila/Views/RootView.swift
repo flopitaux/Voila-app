@@ -52,7 +52,8 @@ private struct ErrorBanner: View {
             .padding(8)
             .transition(.move(edge: .top).combined(with: .opacity))
             .task(id: message) {
-                try? await Task.sleep(for: .seconds(6))
+                // Replaced by a newer message: that one has its own six seconds.
+                guard (try? await Task.sleep(for: .seconds(6))) != nil else { return }
                 withAnimation { model.store.errorMessage = nil }
             }
         }
@@ -79,7 +80,7 @@ private struct VoilaToast: View {
             .task(id: trigger) {
                 guard trigger > 0 else { return }
                 withAnimation(.spring(duration: 0.4, bounce: 0.55)) { visible = true }
-                try? await Task.sleep(for: .milliseconds(1100))
+                guard (try? await Task.sleep(for: .milliseconds(1100))) != nil else { return }
                 withAnimation(.easeIn(duration: 0.25)) { visible = false }
             }
     }

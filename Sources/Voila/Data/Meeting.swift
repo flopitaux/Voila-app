@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import os
 
 /// A timed calendar event, reduced to what Voilà shows.
 struct Meeting: Identifiable, Hashable {
@@ -105,8 +106,17 @@ struct Meeting: Identifiable, Hashable {
         }
         /// The words in use (Settings), for the two sorts recognized by their title.
         var words: [String] {
-            UserDefaults.standard.stringArray(forKey: "meetingWords.\(rawValue)") ?? defaultWords
+            Self.cache.withLock { cache in
+                if let known = cache[self] { return known }
+                let words = UserDefaults.standard.stringArray(forKey: "meetingWords.\(rawValue)") ?? defaultWords
+                cache[self] = words
+                return words
+            }
         }
+        /// The word lists are read for every meeting, many times over: kept here, and dropped
+        /// when the settings change them.
+        private static let cache = OSAllocatedUnfairLock(initialState: [Kind: [String]]())
+        static func forgetWords() { cache.withLock { $0 = [:] } }
     }
 
     let id: String
@@ -230,6 +240,9 @@ struct Meeting: Identifiable, Hashable {
     /// On a block Voilà created to hold free time: its times and title as Voilà last set them.
     var focusMarker: String? = nil
 
+    /// On a block that holds time for a task (dragged onto the calendar): the task's id.
+    var taskID: String? = nil
+
     /// On a block copied from the other Google account (Settings ▸ Sync): the source event,
     /// and the times and title as Voilà last set them.
     var syncMarker: String? = nil
@@ -241,18 +254,33 @@ struct Meeting: Identifiable, Hashable {
     var syncSource: String? { syncMarker?.split(separator: "|", maxSplits: 1).first.map(String.init) }
     /// A copied block still as Voilà left it. Moved or renamed, it is the user's.
     func isOwnSyncBlock(for source: String) -> Bool {
-        syncMarker == Self.syncMarker(source: source, start: start, end: end, title: title)
+        guard !hasGuests, let syncMarker else { return false }
+        if syncMarker == Self.syncMarker(source: source, start: start, end: end, title: title, allDay: isAllDay) { return true }
+        guard isAllDay else { return false }
+        // An all-day block marked by an earlier version, with the instants of midnight in the
+        // time zone the Mac was in then: the same days read in another zone are other instants.
+        // Still Voilà's when it lasts as long, starts within a day of here and is named the same.
+        let parts = syncMarker.split(separator: "|", maxSplits: 2, omittingEmptySubsequences: false)
+        let span = parts.count == 3 ? parts[1].split(separator: "-").compactMap { Double($0) } : []
+        guard parts.count == 3, String(parts[0]) == source, String(parts[2]) == title, span.count == 2 else { return false }
+        let days = { (seconds: TimeInterval) in (seconds / 86400).rounded() }
+        return days(span[1] - span[0]) == days(end.timeIntervalSince(start))
+            && abs(span[0] - start.timeIntervalSince1970) <= 26 * 3600
     }
 
-    static func syncMarker(source: String, start: Date, end: Date, title: String) -> String {
-        "\(source)|\(Int(start.timeIntervalSince1970))-\(Int(end.timeIntervalSince1970))|\(title)"
+    /// An all-day block is marked with its days, not instants: the days are the same wherever
+    /// the Mac is, while "midnight" is another instant in every time zone.
+    static func syncMarker(source: String, start: Date, end: Date, title: String, allDay: Bool = false) -> String {
+        allDay ? "\(source)|\(dayString(start))~\(dayString(end))|\(title)"
+               : "\(source)|\(Int(start.timeIntervalSince1970))-\(Int(end.timeIntervalSince1970))|\(title)"
     }
 
     /// Time held for focus, whoever made the block: Voilà, Google's Focus time, or an event
     /// named so ("Focus time"). Such a block holds free time; it doesn't count as a meeting.
     var isFocusBlock: Bool { focusMarker != nil || isFocusTime || titled(.focus) }
     /// One of Voilà's blocks, still as Voilà left it. Moved or renamed, it is the user's.
-    var isOwnFocusBlock: Bool { focusMarker == Self.focusMarker(start: start, end: end, title: title) }
+    /// A block that has gained guests is a meeting: never Voilà's to move or delete.
+    var isOwnFocusBlock: Bool { !hasGuests && focusMarker == Self.focusMarker(start: start, end: end, title: title) }
 
     static func focusMarker(start: Date, end: Date, title: String) -> String {
         "\(Int(start.timeIntervalSince1970))-\(Int(end.timeIntervalSince1970))|\(title)"
@@ -320,6 +348,7 @@ extension Meeting {
         let format = DateFormatter()
         format.locale = Locale(identifier: "en_US_POSIX")
         format.dateFormat = "yyyy-MM-dd"
+        format.timeZone = .autoupdatingCurrent   // follows the Mac when it changes time zone
         return format
     }()
     static func dayString(_ date: Date) -> String { dayFormat.string(from: date) }
@@ -360,6 +389,7 @@ extension Meeting {
         isFree = event.transparency == "transparent"
         focusMarker = event.extendedProperties?.personal?[GEvent.focusMarker]
         syncMarker = event.extendedProperties?.personal?[GEvent.syncMarker]
+        taskID = event.extendedProperties?.personal?[GEvent.taskMarker]
         attachments = (event.attachments ?? []).compactMap(\.title)
         roomDeclined = (event.attendees ?? []).contains { $0.resource == true && $0.responseStatus == "declined" }
         let attached = Set((event.attachments ?? []).compactMap(\.fileUrl))
@@ -498,7 +528,7 @@ struct MeetingLink: Hashable {
     }
 
     private static func urls(in text: String?) -> [URL] {
-        guard let text, let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+        guard let text, let detector = MeetingText.linkDetector
         else { return [] }
         // Descriptions are HTML: read hrefs and visible links alike.
         let plain = text.replacingOccurrences(of: "&amp;", with: "&")
@@ -602,6 +632,11 @@ extension URL {
 }
 
 enum MeetingText {
+    /// Built once: every event's description goes through them.
+    static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+    static let anchor = try? NSRegularExpression(pattern: "<a\\b[^>]*href=[\"']([^\"']+)[\"'][^>]*>(.*?)</a>",
+                                                 options: [.caseInsensitive, .dotMatchesLineSeparators])
+
     /// Words that introduce the meeting's link in an invite written by hand or by a booking tool.
     private static let joinCues = ["join", "meeting link", "meeting url", "connect to the meeting", "attend the meeting",
                                    "enter the meeting", "access the meeting", "launch meeting", "start the meeting"]
@@ -631,15 +666,14 @@ enum MeetingText {
             found.append(Meeting.File(title: words, url: url, kind: kind == .other ? .link : kind))
         }
         var rest = html
-        if let anchor = try? NSRegularExpression(pattern: "<a\\b[^>]*href=[\"']([^\"']+)[\"'][^>]*>(.*?)</a>",
-                                                 options: [.caseInsensitive, .dotMatchesLineSeparators]) {
+        if let anchor = MeetingText.anchor {
             for match in anchor.matches(in: html, range: NSRange(html.startIndex..., in: html)) {
                 guard let href = Range(match.range(at: 1), in: html), let label = Range(match.range(at: 2), in: html) else { continue }
                 add(String(html[href]), title: String(html[label]))
             }
             rest = anchor.stringByReplacingMatches(in: html, range: NSRange(html.startIndex..., in: html), withTemplate: " ")
         }
-        if let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) {
+        if let detector = MeetingText.linkDetector {
             let plain = rest.replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression)
             for match in detector.matches(in: plain, range: NSRange(plain.startIndex..., in: plain)) {
                 if let url = match.url { add(url.absoluteString, title: nil) }
@@ -657,8 +691,7 @@ enum MeetingText {
             return url
         }
         // <a href="https://…">Join the meeting</a>
-        if let anchor = try? NSRegularExpression(pattern: "<a\\b[^>]*href=[\"']([^\"']+)[\"'][^>]*>(.*?)</a>",
-                                                 options: [.caseInsensitive, .dotMatchesLineSeparators]) {
+        if let anchor = MeetingText.anchor {
             for match in anchor.matches(in: html, range: NSRange(html.startIndex..., in: html)) {
                 guard let href = Range(match.range(at: 1), in: html), let label = Range(match.range(at: 2), in: html)
                 else { continue }
@@ -670,7 +703,7 @@ enum MeetingText {
         let text = html.replacingOccurrences(of: "(?i)<br\\s*/?>|</p>|</div>|</li>", with: "\n", options: .regularExpression)
             .replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
             .replacingOccurrences(of: "&amp;", with: "&").replacingOccurrences(of: "&nbsp;", with: " ")
-        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return nil }
+        guard let detector = MeetingText.linkDetector else { return nil }
         for match in detector.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
             guard let range = Range(match.range, in: text), let url = match.url, url.scheme?.hasPrefix("http") == true
             else { continue }

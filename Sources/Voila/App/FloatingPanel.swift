@@ -203,6 +203,7 @@ final class PanelController {
         // Stays while the pointer is over it, while you type in it, or while it shows a sheet.
         let busy = panel.frame.insetBy(dx: -16, dy: -16).contains(mouse)
             || panel.attachedSheet != nil
+            || !(panel.childWindows ?? []).isEmpty   // a popover of its own is open (the task editor)
             || (panel.isKeyWindow && panel.firstResponder is NSTextView)
         if busy { pointerLeftAt = nil; return }
         if let left = pointerLeftAt {

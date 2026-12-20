@@ -193,6 +193,7 @@ final class CalendarStore {
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty && seen.insert($0).inserted }
         UserDefaults.standard.set(words.isEmpty ? nil : words, forKey: "meetingWords.\(kind.rawValue)")
+        Meeting.Kind.forgetWords()
         typeWords[kind] = kind.words
         applyTypeColors()
         Task { await loadLaterMeetings(); await syncColors() }
@@ -353,9 +354,17 @@ final class CalendarStore {
 
     @ObservationIgnored private var insightsCache: (at: Date, meetings: [Meeting])?
 
+    /// The Mac changed time zone, or its clock or the day changed: what was worked out from
+    /// "today" and from local midnights is no longer right.
+    func timeDidChange() {
+        insightsCache = nil
+    }
+
     /// The user's own address, as their calendar names it.
     var ownEmail: String? {
-        api.calendarName?.lowercased() ?? meetings.lazy.flatMap(\.attendees).first(where: \.isSelf)?.email?.lowercased()
+        // The primary calendar is usually named after its address, but it can be renamed.
+        if let name = api.calendarName?.lowercased(), name.contains("@") { return name }
+        return meetings.lazy.flatMap(\.attendees).first(where: \.isSelf)?.email?.lowercased()
     }
 
     /// Where this week and the last went, and the 1:1s of the last three months and the coming
@@ -395,14 +404,27 @@ final class CalendarStore {
         let pieces = [(day(-7), day(7)), (day(7), day(37)), (day(-37), day(-7)), (day(-67), day(-37)), (day(-97), day(-67)),
                       (day(-127), day(-97))]
         var read: [String: Meeting] = [:]
+        var failed = false
+        var reached = 0
         for (index, piece) in pieces.enumerated() {
-            guard let events = try? await api.events(from: piece.0, to: piece.1) else { continue }
+            if Task.isCancelled { return }   // the window was closed
+            guard let events = try? await api.events(from: piece.0, to: piece.1) else {
+                failed = true
+                continue
+            }
             for meeting in events.compactMap({ Meeting($0) }) { read[meeting.occurrenceKey] = meeting }
-            let done = index == pieces.count - 1
-            if done { insightsCache = (now, Array(read.values)) }
+            // A hole in what was read would show people as gone and totals too low: what comes
+            // after a failed piece is neither counted as reaching further back nor kept.
+            if !failed { reached = reach[index] }
+            guard index < pieces.count - 1 else { break }
             update(Insights.make(from: Array(read.values), team: team, colors: typeColors, now: now,
-                                 loaded: done ? 1 : Double(index + 1) / Double(pieces.count), readBack: reach[index]))
+                                 loaded: Double(index + 1) / Double(pieces.count), readBack: reached))
         }
+        if !failed { insightsCache = (now, Array(read.values)) }
+        // Always a last word, so nothing stays "loading". After a failure the picture is marked
+        // as not complete (just short of 1), which keeps anyone from being listed as gone.
+        update(Insights.make(from: Array(read.values), team: team, colors: typeColors, now: now,
+                             loaded: failed ? 0.99 : 1, readBack: reached))
     }
 
     // MARK: Sync from another account
@@ -461,9 +483,7 @@ final class CalendarStore {
         while day < event.end {
             if focus.weekdays.contains(cal.component(.weekday, from: day)) {
                 if event.isAllDay { return true }
-                let opens = day.addingTimeInterval(TimeInterval(focus.dayStart * 60))
-                let closes = day.addingTimeInterval(TimeInterval(focus.dayEnd * 60))
-                if event.start < closes, event.end > opens { return true }
+                if let hours = focus.hours(on: day, calendar: cal), event.start < hours.end, event.end > hours.start { return true }
             }
             guard let next = cal.date(byAdding: .day, value: 1, to: day) else { break }
             day = next
@@ -531,6 +551,7 @@ final class CalendarStore {
             blocks = blocks.filter { $0.syncMarker != nil }
 
             func remember(_ old: Meeting?, _ new: Meeting?) {
+                localEdits += 1
                 if let old {
                     meetings.removeAll { $0.occurrenceKey == old.occurrenceKey }
                     sampleBlocks.removeAll { $0.occurrenceKey == old.occurrenceKey }
@@ -538,13 +559,14 @@ final class CalendarStore {
                 guard let new else { return }
                 if isSample { sampleBlocks.append(new) }
                 // All-day blocks live on Google Calendar only: Voilà's day shows timed events.
-                if new.start < loadedEnd, !new.isAllDay { meetings.append(new) }
+                if new.start < loadedEnd, !new.isAllDay { upsert(new) }
             }
             func sample(_ event: Meeting, _ title: String) -> Meeting {
                 var block = Meeting(id: "sync-\(event.id)", title: title, start: event.start, end: event.end, topics: "",
                                     location: nil, organizer: "You", attendees: [], myResponse: .accepted, link: nil,
                                     attachments: [], calendarURL: nil)
-                block.syncMarker = Meeting.syncMarker(source: event.id, start: event.start, end: event.end, title: title)
+                block.syncMarker = Meeting.syncMarker(source: event.id, start: event.start, end: event.end, title: title,
+                                                      allDay: event.isAllDay)
                 block.syncVisibility = sync.visibility.google
                 return block
             }
@@ -675,7 +697,9 @@ final class CalendarStore {
     /// haven't begun and that the user hasn't changed are ever moved or removed.
     private func focusChanges(now: Date) -> FocusChanges {
         // Without the later weeks (not read yet, or offline), only the loaded days are judged.
-        let all = meetings + focusLater
+        // After midnight a day can be in both lists until the later weeks are read again: a
+        // block counted twice would look like a stray one and be deleted.
+        let all = meetings + focusLater.filter { $0.start >= loadedEnd }
         focusPlan = FocusPlanner.plan(meetings: all, settings: focus, now: now,
                                       until: focusLaterAt == nil ? loadedEnd : focusEnd)
         var wanted = focus.isOn ? focusPlan.blocks : []
@@ -716,12 +740,18 @@ final class CalendarStore {
         var failed = false
 
         func drop(_ block: Meeting) {
+            localEdits += 1
             meetings.removeAll { $0.occurrenceKey == block.occurrenceKey }
             focusLater.removeAll { $0.occurrenceKey == block.occurrenceKey }
         }
         // A block past the days on screen is kept aside: it is not for the Today view.
         func add(_ meeting: Meeting) {
-            if meeting.start >= shownUntil { focusLater.append(meeting) } else { meetings.append(meeting) }
+            if meeting.start >= shownUntil {
+                focusLater.removeAll { $0.occurrenceKey == meeting.occurrenceKey }
+                focusLater.append(meeting)
+            } else {
+                upsert(meeting)
+            }
         }
         func sample(_ slot: DateInterval) -> Meeting {
             var block = Meeting(id: "focus-\(Int(slot.start.timeIntervalSince1970))", title: title, start: slot.start, end: slot.end,
@@ -767,6 +797,93 @@ final class CalendarStore {
         onChange?()
     }
 
+    // MARK: - Time held for tasks
+
+    /// Whether a task can be given a slot on the calendar (Settings ▸ General).
+    private(set) var schedulesTasks = UserDefaults.standard.object(forKey: "scheduleTasks") as? Bool ?? true
+
+    func setSchedulesTasks(_ on: Bool) {
+        schedulesTasks = on
+        UserDefaults.standard.set(on, forKey: "scheduleTasks")
+    }
+
+    /// The block that holds time for a task, if one is still ahead or on.
+    func block(forTask id: String, now: Date = .now) -> Meeting? {
+        meetings.first { $0.taskID == id && $0.end > now }
+    }
+
+    /// The next open slots of that length in your working hours, one per gap, soonest first.
+    /// Focus blocks don't count as busy: a task is what that time is for.
+    func freeSlots(of duration: TimeInterval, now: Date = .now, count: Int = 3) -> [DateInterval] {
+        let cal = Calendar.current
+        let earliest = Date(timeIntervalSince1970: (now.timeIntervalSince1970 / 900).rounded(.up) * 900)
+        let busy = meetings.filter { !$0.isDeclined && !$0.isFree && !$0.isFocusBlock || $0.taskID != nil }
+            .map { DateInterval(start: $0.start, end: $0.end) }
+        var slots: [DateInterval] = []
+        var day = cal.startOfDay(for: now)
+        for _ in 0..<min(Self.daysAhead, 10) where slots.count < count {
+            defer { day = cal.date(byAdding: .day, value: 1, to: day) ?? day.addingTimeInterval(86400) }
+            guard focus.weekdays.contains(cal.component(.weekday, from: day)), let hours = focus.hours(on: day, calendar: cal)
+            else { continue }
+            for gap in FocusPlanner.subtract(busy, from: [hours]).sorted(by: { $0.start < $1.start }) {
+                let start = max(gap.start, earliest)
+                if gap.end.timeIntervalSince(start) >= duration, slots.count < count {
+                    slots.append(DateInterval(start: start, duration: duration))
+                }
+            }
+        }
+        return slots
+    }
+
+    struct ScheduleError: LocalizedError {
+        var errorDescription: String? { "Voilà needs the permission to add events to your calendar." }
+    }
+
+    /// Holds time for a task: a block on your calendar with nobody invited, named after the
+    /// task. A task already on the calendar moves to the new slot.
+    func schedule(taskID: String, title: String, start: Date, duration: TimeInterval) async throws {
+        guard isSample || (auth.isSignedIn && auth.hasReplyAccess) else { throw ScheduleError() }
+        let end = start.addingTimeInterval(duration)
+        let made: Meeting?
+        if isSample {
+            var block = Meeting(id: "task-\(taskID)-\(Int(start.timeIntervalSince1970))", title: title, start: start, end: end,
+                                topics: "", location: nil, organizer: "You", attendees: [], myResponse: .accepted,
+                                link: nil, attachments: [], calendarURL: nil)
+            block.taskID = taskID
+            made = block
+        } else {
+            do { made = Meeting(try await api.createTaskBlock(title: title, taskID: taskID, start: start, end: end)) }
+            catch let error as CalendarError where error.isMissingScope {
+                auth.setReplyAccess(false)
+                throw ScheduleError()
+            }
+        }
+        // Only once the new block exists does the old one go.
+        try? await removeBlocks(forTask: taskID)
+        if let made, made.start < loadedEnd { upsert(made) }
+        meetings.sort { $0.start < $1.start }
+        applyTypeColors()
+        onChange?()
+    }
+
+    /// Takes a task off the calendar: its blocks still ahead are deleted.
+    func unschedule(taskID: String) async throws {
+        try await removeBlocks(forTask: taskID)
+        onChange?()
+    }
+
+    private func removeBlocks(forTask taskID: String) async throws {
+        // A block someone was since invited to is a meeting: it stays.
+        for block in meetings where block.taskID == taskID && block.end > .now && !block.hasGuests {
+            localEdits += 1
+            if !isSample {
+                do { try await api.deleteEvent(eventID: block.id) }
+                catch let error as CalendarError where error.status == 404 || error.status == 410 {}   // already gone
+            }
+            meetings.removeAll { $0.occurrenceKey == block.occurrenceKey }
+        }
+    }
+
     func shows(_ response: Meeting.Response) -> Bool {
         switch response {
         case .accepted: true
@@ -782,6 +899,19 @@ final class CalendarStore {
     @ObservationIgnored private var started: Set<String> = []
     /// Called after every successful load, so the app can re-arm the next card.
     @ObservationIgnored var onChange: (() -> Void)?
+    /// Counts the changes Voilà made to the events itself (a block added, moved or removed, a
+    /// reply): a list read from Google before one of them must not replace what is shown.
+    @ObservationIgnored private var localEdits = 0
+    @ObservationIgnored private var isRefreshing = false
+    /// `localEdits` as it stood when the list last shown was asked for.
+    @ObservationIgnored private var editsAtFetch = 0
+
+    /// Adds an event Voilà just created or changed, in place of any copy already listed.
+    private func upsert(_ meeting: Meeting) {
+        localEdits += 1
+        meetings.removeAll { $0.id == meeting.id && $0.occurrenceKey == meeting.occurrenceKey }
+        meetings.append(meeting)
+    }
 
     /// How long after its start a meeting is still announced (app launched or Mac woken late).
     static let announceWindow: TimeInterval = 5 * 60
@@ -891,8 +1021,22 @@ final class CalendarStore {
         // From the start of the week, not of today: the week's free time counts its past days.
         let from = min(today, cal.dateInterval(of: .weekOfYear, for: today)?.start ?? today)
         guard let to = cal.date(byAdding: .day, value: Self.daysAhead + 1, to: today) else { return }
+        // One read at a time: a second caller would only fetch the same list again.
+        guard !isRefreshing else { return }
+        isRefreshing = true
+        defer { isRefreshing = false }
         do {
-            meetings = Self.mergingPrep(try await api.events(from: from, to: to).compactMap(Meeting.init))
+            var fetched = try await api.events(from: from, to: to)
+            // Voilà changed an event while the list was on its way: that list predates the
+            // change. Read once more rather than show the older picture.
+            for _ in 0..<2 {
+                let stamp = localEdits
+                guard stamp != editsAtFetch else { break }
+                editsAtFetch = stamp
+                fetched = try await api.events(from: from, to: to)
+            }
+            editsAtFetch = localEdits
+            meetings = Self.mergingPrep(fetched.compactMap(Meeting.init))
             applyTypeColors()
             hasLoaded = true
             errorMessage = nil
@@ -918,7 +1062,7 @@ final class CalendarStore {
     /// Prep title wins; a Prep event with no clear match is left as a normal event.
     static func mergingPrep(_ meetings: [Meeting]) -> [Meeting] {
         var result = meetings
-        for prep in meetings where prep.isPrep {
+        for prep in meetings where prep.isPrep && !prep.hasGuests {
             let subject = prep.prepSubject
             let companions = result.indices.filter {
                 !result[$0].isPrep && abs(result[$0].start.timeIntervalSince(prep.start)) < 60

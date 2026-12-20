@@ -17,6 +17,8 @@ struct TaskQuickEdit: View {
     @State private var newAssignee = ""
     @State private var pickedDate = Date()
     @FocusState private var titleFocused: Bool
+    /// Set by Delete and Mark as Done, which deal with the pending edits themselves.
+    @State private var isFinished = false
 
     private var store: TaskStore { model.store }
     /// The freshest copy of the task (it changes as the editor sets things).
@@ -43,6 +45,7 @@ struct TaskQuickEdit: View {
                     row("Due", "calendar") { dueControls }
                 }
                 row("Estimate", "timer") { estimateControls }
+                if model.canScheduleTasks, !liveTask.isCompleted { row("Calendar", "calendar.badge.clock") { calendarControls } }
                 row("Topic", "tag") { topicControls }
                 row("Assigned to", "person") { assigneeControls }
                 row("Notes", "text.alignleft") { notesField }
@@ -59,7 +62,7 @@ struct TaskQuickEdit: View {
             note = liveTask.noteBody
             pickedDate = liveTask.dueDate ?? .now
         }
-        .onDisappear { saveTitle(); saveNote() }
+        .onDisappear { if !isFinished { saveTitle(); saveNote() } }
     }
 
     // MARK: - Layout
@@ -104,6 +107,37 @@ struct TaskQuickEdit: View {
             .onSubmit(onSubmit)
     }
 
+    // MARK: - Calendar
+
+    /// The slot held for the task, or the next free ones to pick from.
+    @ViewBuilder private var calendarControls: some View {
+        let length = model.blockLength(for: liveTask)
+        if let block = model.calendar.block(forTask: task.id) {
+            HStack(spacing: 8) {
+                Text("\(AppModel.slotLabel(block.start)) – \(block.end.formatted(date: .omitted, time: .shortened))")
+                    .font(.voila(12, .semibold))
+                Button("Remove") { model.unschedule(taskID: task.id) }
+                    .buttonStyle(.plain).pointerStyle(.link).font(.voila(11.5)).foregroundStyle(Theme.tintText)
+            }
+            Text("A block on your calendar holds this time. Nobody is invited.")
+                .font(.voila(11)).foregroundStyle(.secondary)
+        } else {
+            let slots = model.calendar.freeSlots(of: length)
+            if slots.isEmpty {
+                Text("No free slot of \(DurationFormat.short(length)) in the coming days.")
+                    .font(.voila(11.5)).foregroundStyle(.secondary)
+            } else {
+                FlowLayout(spacing: 6) {
+                    ForEach(slots, id: \.start) { slot in
+                        chip(AppModel.slotLabel(slot.start), selected: false) { model.schedule(taskID: task.id, at: slot.start) }
+                    }
+                }
+                Text("Holds \(DurationFormat.short(length)) on your calendar. You can also drag the task onto a free stretch of the day.")
+                    .font(.voila(11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
     // MARK: - List
 
     private var listPicker: some View {
@@ -133,13 +167,15 @@ struct TaskQuickEdit: View {
             }
             HStack(spacing: 6) {
                 Text("Other date").font(.voila(11.5)).foregroundStyle(.secondary)
-                DatePicker("", selection: $pickedDate, displayedComponents: .date)
+                // Set through the binding, not an onChange: only a date you pick changes the task
+                // (opening the editor, or a chip setting the same day, must not).
+                DatePicker("", selection: Binding(get: { pickedDate }, set: { picked in
+                    let day = cal.startOfDay(for: picked)
+                    pickedDate = day
+                    if due.map({ !cal.isDate($0, inSameDayAs: day) }) ?? true { setDay(day) }
+                }), displayedComponents: .date)
                     .datePickerStyle(.compact)
                     .labelsHidden()
-                    .onChange(of: pickedDate) {
-                        let picked = cal.startOfDay(for: pickedDate)
-                        if due.map({ !cal.isDate($0, inSameDayAs: picked) }) ?? true { setDay(picked) }
-                    }
                 if let due {
                     let label = DueDate.label(for: due)
                     Text(label.text).font(.voila(11.5, .semibold)).foregroundStyle(label.urgency.tint)
@@ -286,16 +322,25 @@ struct TaskQuickEdit: View {
         HStack(spacing: 10) {
             Button(role: .destructive) {
                 let target = liveTask
+                isFinished = true   // nothing to save onto a task that is going away
                 dismiss()
                 Task { await store.delete(target) }
             } label: { Label("Delete", systemImage: "trash") }
                 .buttonStyle(.plain).font(.voila(12)).foregroundStyle(Theme.overdueText).pointerStyle(.link)
             Spacer()
             Button {
-                saveTitle(); saveNote()
+                // One after the other: completing rewrites the notes, so it must see the saved ones.
                 let target = liveTask
+                let newTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+                let newNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
+                let store = store
+                isFinished = true
                 dismiss()
-                Task { await store.complete(target) }
+                Task {
+                    if !newTitle.isEmpty, newTitle != (target.title ?? "") { await store.rename(target, to: newTitle) }
+                    if newNote != target.noteBody { await store.setNote(newNote, for: store.task(withID: target.id) ?? target) }
+                    await store.complete(store.task(withID: target.id) ?? target)
+                }
             } label: { Label("Mark as Done", systemImage: "checkmark") }
                 .controlSize(.regular)
             Button("Done") { close() }

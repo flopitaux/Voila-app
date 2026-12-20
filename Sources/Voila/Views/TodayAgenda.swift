@@ -61,14 +61,21 @@ struct TodayAgenda: View {
                 ForEach(Array(shown.enumerated()), id: \.element.occurrenceKey) { index, meeting in
                     // The "now" line already says how long you are free until the next meeting.
                     if showsNow && index == nextIndex {
+                        // A task dropped here starts now, until the next meeting at the latest.
+                        let start = Date(timeIntervalSince1970: (now.timeIntervalSince1970 / 300).rounded(.up) * 300)
                         NowLine(now: now, next: calendar.next(after: now))
+                            .taskSlot(start: start, limit: meeting.start.timeIntervalSince(start))
                     } else if let gap = gaps[meeting.occurrenceKey] {
                         FreeTimeRow(start: gap.start, duration: gap.duration)
+                            .taskSlot(start: gap.start, limit: gap.duration)
                     }
                     MeetingRow(meeting: meeting, now: now,
                                warnings: issues.filter { $0.meeting.occurrenceKey == meeting.occurrenceKey })
                 }
-                if showsNow && nextIndex == nil { NowLine(now: now, next: nil) }
+                if showsNow && nextIndex == nil {
+                    NowLine(now: now, next: nil)
+                        .taskSlot(start: Date(timeIntervalSince1970: (now.timeIntervalSince1970 / 300).rounded(.up) * 300), limit: nil)
+                }
                 if !showsAll, remaining.count > compact(remaining, now: now).count {
                     moreButton(hidden: remaining.count - shown.count)
                 }
@@ -491,4 +498,44 @@ private struct IssuesRow: View {
             .background(Theme.background.padding(-80))
         }
     }
+}
+
+/// Makes a free stretch of the day take a task dragged from the list: the task gets a block on
+/// the calendar that starts there, for its estimate or until the stretch ends.
+private struct TaskSlot: ViewModifier {
+    @Environment(AppModel.self) private var model
+    var start: Date
+    var limit: TimeInterval?
+    @State private var targeted = false
+
+    func body(content: Content) -> some View {
+        if model.canScheduleTasks, (limit ?? .infinity) >= 15 * 60 {
+            content
+                .padding(.vertical, targeted ? 6 : 0)
+                .background {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(Theme.tint.opacity(targeted ? 0.16 : 0))
+                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .strokeBorder(Theme.tint.opacity(targeted ? 0.6 : 0), style: StrokeStyle(lineWidth: 1.2, dash: [4, 3])))
+                }
+                .overlay(alignment: .trailing) {
+                    if targeted {
+                        Text("Hold this time").font(.voila(11, .semibold)).foregroundStyle(Theme.tintText).padding(.trailing, 12)
+                    }
+                }
+                .contentShape(Rectangle())
+                .dropDestination(for: String.self) { ids, _ in
+                    guard let id = ids.first, model.store.task(withID: id) != nil else { return false }
+                    model.schedule(taskID: id, at: start, limit: limit)
+                    return true
+                } isTargeted: { over in withAnimation(.smooth(duration: 0.15)) { targeted = over } }
+                .help("Drop a task here to hold this time for it")
+        } else {
+            content
+        }
+    }
+}
+
+private extension View {
+    func taskSlot(start: Date, limit: TimeInterval?) -> some View { modifier(TaskSlot(start: start, limit: limit)) }
 }

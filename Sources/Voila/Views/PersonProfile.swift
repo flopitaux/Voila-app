@@ -41,7 +41,12 @@ struct PersonProfile: View {
                 }
             }
             // Meetings "together" only mean something for someone else.
-            if !isSelf || !trail.isEmpty { recent }
+            if !isSelf || !trail.isEmpty {
+                if AgendaStore.shared.isOn {
+                    box("To Raise at Your Next Meeting") { AgendaList(email: email, soft: Self.soft) }
+                }
+                recent
+            }
         }
         .padding(16)
         .frame(width: 340, alignment: .leading)
@@ -79,7 +84,14 @@ struct PersonProfile: View {
                     if let company = email.split(separator: "@").last {
                         Label(String(company), systemImage: "building.2").foregroundStyle(Self.soft).lineLimit(1)
                     }
-                    Button { NSWorkspace.shared.open(URL(string: "mailto:\(email)")!) } label: {
+                    Button {
+                        // The address comes from the event: built as a path, so nothing in it
+                        // can add headers to the message, and an odd one opens nothing.
+                        var mail = URLComponents()
+                        mail.scheme = "mailto"
+                        mail.path = email
+                        if let url = mail.url { NSWorkspace.shared.open(url) }
+                    } label: {
                         Label(email, systemImage: "envelope").lineLimit(1).truncationMode(.middle)
                     }
                     .buttonStyle(.plain).pointerStyle(.link).foregroundStyle(Theme.tint2Text).help("Write to \(email)")

@@ -29,6 +29,19 @@ struct FocusSettings: Codable, Equatable {
 
     init() {}
 
+    /// The working hours of one day, as real instants. Counted on the clock, not as minutes
+    /// after midnight: on a day the clocks change, 9:00 is not nine hours after midnight.
+    func hours(on day: Date, calendar: Calendar = .current) -> DateInterval? {
+        guard dayEnd > dayStart else { return nil }
+        let midnight = calendar.startOfDay(for: day)
+        func at(_ minutes: Int) -> Date? {
+            minutes >= 24 * 60 ? calendar.date(byAdding: .day, value: 1, to: midnight)
+                : calendar.date(bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: midnight)
+        }
+        guard let opens = at(dayStart), let closes = at(dayEnd), closes > opens else { return nil }
+        return DateInterval(start: opens, end: closes)
+    }
+
     /// Settings saved by an earlier version lack the newer ones: those keep their standard value.
     init(from decoder: Decoder) throws {
         let saved = try decoder.container(keyedBy: CodingKeys.self)
@@ -119,9 +132,7 @@ enum FocusPlanner {
                 defer { day = calendar.date(byAdding: .day, value: 1, to: day) ?? week.end }
                 // A day past the events that were read can't be judged: it is left alone.
                 guard day < until, settings.weekdays.contains(calendar.component(.weekday, from: day)),
-                      settings.dayEnd > settings.dayStart else { continue }
-                let hours = DateInterval(start: day.addingTimeInterval(TimeInterval(settings.dayStart * 60)),
-                                         end: day.addingTimeInterval(TimeInterval(settings.dayEnd * 60)))
+                      let hours = settings.hours(on: day, calendar: calendar) else { continue }
                 let gaps = subtract(busy, from: [hours]).filter { $0.duration >= minimum }
                 let total = gaps.reduce(0) { $0 + $1.duration }
                 free[index] += total

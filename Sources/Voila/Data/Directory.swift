@@ -17,7 +17,25 @@ final class DirectoryStore {
     /// that address; "noTitle": their profile has no job title) and when that was checked, so
     /// it is asked again a day later instead of being remembered for good.
     @ObservationIgnored private var misses: [String: String]
-    private static let version = 3
+    private static let version = 4
+    /// What the last readings of the directory returned, in numbers only (no names): how many
+    /// people, how many of them without an address, and how the single lookups ended. Kept to
+    /// tell why someone shows without a title.
+    private static let statsKey = "directoryStats"
+    private static func note(_ counts: [String: Int], replacing: Bool = false) {
+        var stats = replacing ? [:] : (UserDefaults.standard.dictionary(forKey: statsKey) as? [String: Int] ?? [:])
+        for (key, value) in counts { stats[key] = replacing ? value : (stats[key] ?? 0) + value }
+        if replacing {
+            let kept = (UserDefaults.standard.dictionary(forKey: statsKey) as? [String: Int] ?? [:]).filter { $0.key.hasPrefix("search") }
+            stats.merge(kept) { new, _ in new }
+        }
+        UserDefaults.standard.set(stats, forKey: statsKey)
+    }
+    /// The key of someone the directory lists without an address: found by their name instead.
+    private static func nameKey(_ name: String) -> String {
+        "name:" + name.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).lowercased()
+            .split(separator: " ").joined(separator: " ")
+    }
     /// Lowercased email → profile picture URL.
     private(set) var photos: [String: String]
     @ObservationIgnored private var inFlight: Set<String> = []
@@ -53,6 +71,7 @@ final class DirectoryStore {
         let words = text.lowercased().split(separator: " ")
         guard !words.isEmpty else { return [] }
         let found = Set(org.values).filter { person in
+            guard !person.email.isEmpty else { return false }   // listed without an address: can't be assigned to
             let parts = person.name.lowercased().split(separator: " ") + [Substring(person.email)]
             return words.allSatisfy { word in parts.contains { $0.hasPrefix(word) } }
         }
@@ -107,7 +126,7 @@ final class DirectoryStore {
 
     /// The people whose manager they are, by name.
     func reports(of profile: Profile) -> [Profile] {
-        Set(org.values.filter { $0.manager.flatMap { resolve($0)?.email } == profile.email && $0.email != profile.email })
+        Set(org.values.filter { !$0.email.isEmpty && $0.manager.flatMap { resolve($0)?.email } == profile.email && $0.email != profile.email })
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
@@ -151,12 +170,16 @@ final class DirectoryStore {
             org = saved
             orgLoadedAt = (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
         }
-        guard Date().timeIntervalSince(orgLoadedAt) > 86_400 else { return }
+        // Read again at once after an update that reads it differently (no numbers kept yet).
+        let isCounted = (UserDefaults.standard.dictionary(forKey: Self.statsKey)?["listed"]) != nil
+        guard Date().timeIntervalSince(orgLoadedAt) > 86_400 || !isCounted else { return }
         isLoadingOrg = true
         defer { isLoadingOrg = false }
         var all: [String: Profile] = [:]
         var pageToken: String?
         var pages = 0
+        var listed = 0, withoutAddress = 0
+        var sameName = Set<String>()
         do {
             repeat {
                 var items: [URLQueryItem] = [
@@ -168,9 +191,27 @@ final class DirectoryStore {
                 let page = try JSONDecoder().decode(SearchResponse.self, from: await request("people:listDirectoryPeople", items))
                 for person in page.people ?? [] {
                     let emails = (person.emailAddresses ?? []).compactMap { $0.value?.lowercased() }
-                    guard let primary = emails.first else { continue }
+                    listed += 1
                     let found = Self.found(person)
                     let manager = person.relations?.first { $0.type?.lowercased() == "manager" }?.person?.lowercased()
+                    guard let primary = emails.first else {
+                        // Some profiles come without their address. They are kept under their
+                        // name, so a guest of that exact name still gets a title and a flag;
+                        // two people of one name can't be told apart and are left out.
+                        withoutAddress += 1
+                        if let name = person.names?.first?.displayName, name.contains(" ") {
+                            let key = Self.nameKey(name)
+                            if all[key] != nil || sameName.contains(key) {
+                                all[key] = nil
+                                sameName.insert(key)
+                            } else {
+                                all[key] = Profile(email: "", name: name, title: found.title, photo: found.photo, country: found.country,
+                                                   place: Self.places(of: person).first,
+                                                   manager: (manager?.contains("@") ?? false) ? manager : nil)
+                            }
+                        }
+                        continue
+                    }
                     let profile = Profile(email: primary, name: person.names?.first?.displayName ?? primary,
                                           title: found.title, photo: found.photo, country: found.country,
                                           place: Self.places(of: person).first,
@@ -183,6 +224,7 @@ final class DirectoryStore {
         } catch {
             return   // offline, throttled or not allowed: the copy already here stays, and the next refresh asks again
         }
+        Self.note(["listed": listed, "withoutAddress": withoutAddress, "pages": pages], replacing: true)
         guard !all.isEmpty else { return }
         org = all
         orgLoadedAt = .now
@@ -249,6 +291,15 @@ final class DirectoryStore {
 
         for email in emails.prefix(60) {
             do {
+                // Listed by Google without an address: known by their name.
+                if let name = names[email], let known = org[Self.nameKey(name)] {
+                    if let photo = known.photo { photos[email] = photo }
+                    countries[email] = known.country
+                    misses[email] = known.title == nil ? "noTitle|\(Int(Date().timeIntervalSince1970))" : nil
+                    titles[email] = known.title ?? ""
+                    Self.note(["foundByName": 1])
+                    continue
+                }
                 // Some addresses only match on the name part ("paul.smith"), so that is tried next.
                 var person = try await lookUp(email, query: email)
                 if !person.found, let name = email.split(separator: "@").first {
@@ -375,12 +426,19 @@ final class DirectoryStore {
         }
         if match == nil, let byName {
             let domain = email.split(separator: "@").last.map { "@" + $0 } ?? "@"
+            // Of that exact name, with an address at the same domain, or with none at all (some
+            // profiles come without it).
+            let wanted = Self.nameKey(byName)
             let same = people.filter { person in
-                (person.names ?? []).contains { $0.displayName?.caseInsensitiveCompare(byName) == .orderedSame }
-                    && (person.emailAddresses ?? []).contains { $0.value?.lowercased().hasSuffix(domain) ?? false }
+                (person.names ?? []).contains { $0.displayName.map(Self.nameKey) == wanted }
+                    && ((person.emailAddresses ?? []).isEmpty
+                        || (person.emailAddresses ?? []).contains { $0.value?.lowercased().hasSuffix(domain) ?? false })
             }
             if same.count == 1 { match = same[0] }
         }
+        Self.note([match != nil ? "searchMatched" : people.isEmpty ? "searchReturnedNobody"
+                   : people.contains(where: { ($0.emailAddresses ?? []).isEmpty }) ? "searchOnlyOthersSomeWithoutAddress"
+                   : "searchOnlyOthers": 1])
         let organizations = match?.organizations ?? []
         guard let match else { return Found() }
         return Self.found(match)

@@ -26,14 +26,23 @@ struct SettingsView: View {
             }
             .pickerStyle(.segmented).labelsHidden().fixedSize()
             .frame(maxWidth: .infinity)
-            switch tab {
-            case .general: general
-            case .meetings: meetings
-            case .colors: colors
-            case .focus: focus
-            case .sync: sync
-            case .checks: checks
+            // A tab taller than the screen scrolls; the others show whole, with nothing to scroll.
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    switch tab {
+                    case .general: general
+                    case .meetings: meetings
+                    case .colors: colors
+                    case .focus: focus
+                    case .sync: sync
+                    case .checks: checks
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(maxHeight: max(320, (NSScreen.main?.visibleFrame.height ?? 900) - 150))
+            .fixedSize(horizontal: false, vertical: true)
         }
         .padding(20)
         .frame(width: 560)
@@ -87,6 +96,11 @@ struct SettingsView: View {
             }
             Toggle("Group by topic", isOn: Binding(get: { model.store.groupsByTopic },
                                                    set: { on in withAnimation(.smooth) { model.store.groupsByTopic = on } }))
+            if model.showsCalendar {
+                Toggle("Hold time for tasks on the calendar", isOn: Binding(get: { model.calendar.schedulesTasks },
+                                                                            set: { model.calendar.setSchedulesTasks($0) }))
+                note("Drag a task onto a free stretch of the day, or pick a slot in its editor: a block named after the task goes on your calendar, with nobody invited.")
+            }
         }
         if updater.isAvailable {
             section("Updates") {
@@ -123,6 +137,22 @@ struct SettingsView: View {
                     }
                     .labelsHidden().fixedSize()
                 }
+                Toggle("List what to raise in 1:1s", isOn: Binding(get: { AgendaStore.shared.isOn },
+                                                                   set: { AgendaStore.shared.setOn($0) }))
+                note("A list per person, on their profile and on the card of a 1:1 with them, with the tasks you assigned to them. Kept on this Mac; nobody else sees it.")
+            }
+
+            section("Prep Reminder") {
+                Toggle("Remind me before meetings with outside guests", isOn: Binding(get: { model.sendsPrepReminder },
+                                                                                      set: { model.setSendsPrepReminder($0) }))
+                row("How long before") {
+                    Picker("How long before", selection: Binding(get: { model.prepLeadMinutes }, set: { model.setPrepLeadMinutes($0) })) {
+                        ForEach(AppModel.prepLeadChoices, id: \.self) { Text($0 == 60 ? "1 hour" : "\($0) minutes").tag($0) }
+                    }
+                    .labelsHidden().fixedSize()
+                }
+                .disabled(!model.sendsPrepReminder)
+                note("A notification with who is coming, the first line of your prep notes and the documents attached. Click it to open the meeting.")
             }
 
             section("Meetings to Show") {
@@ -165,7 +195,7 @@ struct SettingsView: View {
                         Spacer()
                     }
                 }
-                note("The second and third are shown next to your primary time on the timeline and on the meeting card, each with its country's flag. To change the primary one, change the time zone in System Settings.")
+                note("The second and third are shown on the meeting card, and on the timeline when you point at a time of the day, each with its country's flag. To change the primary one, change the time zone in System Settings.")
             }
 
             section("Internal Email Domains") {

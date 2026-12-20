@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Voilà's per-task state (time tracking + Now). Persisted as a single line in the Google Task notes:
 ///
@@ -70,6 +71,19 @@ enum NotesCodec {
 
     static func parse(_ notes: String?) -> (body: String, track: TrackInfo) {
         guard let notes, !notes.isEmpty else { return ("", TrackInfo()) }
+        if let known = parsed.withLock({ $0[notes] }) { return known }
+        let result = read(notes)
+        parsed.withLock { cache in
+            if cache.count > 4000 { cache.removeAll(keepingCapacity: true) }
+            cache[notes] = result
+        }
+        return result
+    }
+
+    /// Views read a task's tracking many times per redraw: the same notes are parsed once.
+    private static let parsed = OSAllocatedUnfairLock(initialState: [String: (body: String, track: TrackInfo)]())
+
+    private static func read(_ notes: String) -> (body: String, track: TrackInfo) {
         var lines = notes.components(separatedBy: "\n")
         var track = TrackInfo()
         if let idx = lines.lastIndex(where: { $0.trimmingCharacters(in: .whitespaces).hasPrefix(marker) }) {
@@ -174,9 +188,15 @@ enum Topic {
 }
 
 enum DurationFormat {
+    /// Whole seconds, never negative, and safe for a value that is not a real length of time
+    /// (a note edited elsewhere can hold anything): converting those to Int would crash.
+    private static func whole(_ seconds: TimeInterval) -> Int {
+        seconds.isFinite ? Int(min(max(0, seconds), 360_000_000)) : 0
+    }
+
     /// "1h05m", "42m10s", "0m" — machine-friendly but readable.
     static func compact(_ seconds: TimeInterval) -> String {
-        let total = Int(seconds.rounded())
+        let total = whole(seconds.rounded())
         let h = total / 3600, m = (total % 3600) / 60, s = total % 60
         var out = ""
         if h > 0 { out += "\(h)h" }
@@ -188,7 +208,8 @@ enum DurationFormat {
     /// Parses "1h30m", "45m", "90s", "1h05m10s", or a bare number of minutes.
     static func parse(_ text: String) -> TimeInterval? {
         let t = text.lowercased().replacingOccurrences(of: " ", with: "")
-        if let minutes = Double(t) { return minutes * 60 }
+        // "inf", "1e30" and the like parse as numbers too: only a sane length of time counts.
+        if let minutes = Double(t) { return minutes.isFinite && minutes >= 0 && minutes <= 100_000 ? minutes * 60 : nil }
         guard let match = t.wholeMatch(of: #/(?:(\d+)h)?(?:(\d+)m(?:in)?)?(?:(\d+)s)?/#),
               match.1 != nil || match.2 != nil || match.3 != nil else { return nil }
         let h = match.1.flatMap { Double($0) } ?? 0
@@ -199,14 +220,14 @@ enum DurationFormat {
 
     /// Stopwatch style: "4:07", "42:10", "1:05:30".
     static func clock(_ seconds: TimeInterval) -> String {
-        let total = max(0, Int(seconds))
+        let total = whole(seconds)
         let h = total / 3600, m = (total % 3600) / 60, s = total % 60
         return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
     }
 
     /// Human style: "42m", "1h 5m", "<1m".
     static func short(_ seconds: TimeInterval) -> String {
-        let total = Int(seconds)
+        let total = whole(seconds)
         if total < 60 { return total == 0 ? "0m" : "<1m" }
         let h = total / 3600, m = (total % 3600) / 60
         if h == 0 { return "\(m)m" }

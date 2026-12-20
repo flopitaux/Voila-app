@@ -86,6 +86,8 @@ final class AppModel {
 
     /// Whether meetings are available (calendar permission granted, or demo data).
     /// Settings ▸ General: the panel leaves the tasks out and shows only the calendar.
+    /// The Mac's time zone. Views that show times read it, so they redraw when it changes.
+    private(set) var timeZoneID = TimeZone.current.identifier
     private(set) var hidesTasks = UserDefaults.standard.bool(forKey: "hidesTasks")
 
     func setHidesTasks(_ hides: Bool) {
@@ -121,9 +123,17 @@ final class AppModel {
         calendar.onChange = { [weak self] in
             guard let self else { return }
             self.armMeetingAlarm()
+            self.schedulePrepReminders()
+            // A reminder clicked before the calendar was read (it launched the app): open it now.
+            if let key = self.pendingMeetingKey, self.calendar.hasLoaded {
+                self.pendingMeetingKey = nil
+                self.openMeeting(withKey: key)
+            }
             // Colleagues' job titles for the coming meetings, ready before their card appears.
             Task { await self.directory.load(for: self.calendar.meetings) }
         }
+        // Set from the start, so a click on a notification sent before this launch is heard.
+        UNUserNotificationCenter.current().delegate = DigestPresenter.shared
         meetingCard.onJoin = { [weak self] meeting in self?.join(meeting) }
         meetingCard.directory = directory
         // Previous and next go through the meetings the Today view lists.
@@ -136,6 +146,11 @@ final class AppModel {
             send: { [weak self] meeting, response, note in await self?.reply(response, note: note, to: meeting) },
             allowThenSend: { [weak self] meeting, response, note in self?.allowReplies(then: response, note: note, to: meeting) })
         // Starting a task means it's time to focus: collapse to the compact pill.
+        // A task that is done or deleted gives back the time still held for it on the calendar.
+        store.onTaskClosed = { [weak self] id in
+            guard let self, let block = self.calendar.block(forTask: id), block.start > .now else { return }
+            self.unschedule(taskID: id)
+        }
         store.onTaskStarted = { [weak self] in
             guard let self, !self.isCompact else { return }
             self.setCompact(true)
@@ -196,6 +211,20 @@ final class AppModel {
             // VOILA_DEMO_INSIGHTS=week or 1:1s opens the Insights window; VOILA_DEMO_DIGEST=1 prints the digest.
             if ProcessInfo.processInfo.environment["VOILA_DEMO_INSIGHTS"] != nil { showInsights() }
             if ProcessInfo.processInfo.environment["VOILA_DEMO_TASKS"] == "1" { showTasksBoard() }
+            // VOILA_DEMO_SCHEDULE=3 holds time for that task in the next free slot.
+            // "2:35" starts it that many minutes from now instead, for 20 minutes at most.
+            if let ask = ProcessInfo.processInfo.environment["VOILA_DEMO_SCHEDULE"]?.split(separator: ":"), let id = ask.first {
+                let start = ask.count > 1 ? Double(ask[1]).map { Date.now.addingTimeInterval($0 * 60) } : nil
+                schedule(taskID: String(id), at: start, limit: start == nil ? nil : 20 * 60)
+            }
+            // VOILA_DEMO_PREP_REMINDER=1 prints the prep reminders of the coming external meetings.
+            if ProcessInfo.processInfo.environment["VOILA_DEMO_PREP_REMINDER"] == "1" {
+                for meeting in prepMeetings(now: .now) {
+                    let text = prepReminder(for: meeting)
+                    print("PREP \(text.title) | \(text.body.replacingOccurrences(of: "\n", with: " / "))")
+                }
+                fflush(stdout)
+            }
             if ProcessInfo.processInfo.environment["VOILA_DEMO_DIGEST"] == "1" {
                 let text = digest()
                 print("DIGEST | \(text.title) | \(text.body)")
@@ -221,6 +250,14 @@ final class AppModel {
         #endif
         if auth.isSignedIn && !isDemo { startSync() }
 
+        // A new time zone (travel), a clock that was set, or midnight: days, working hours and
+        // all-day events are read again against the new local time. After a flight the Mac
+        // often changes zone while Voilà is already running.
+        for name in [NSNotification.Name.NSSystemTimeZoneDidChange, .NSSystemClockDidChange, .NSCalendarDayChanged] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.timeDidChange() }
+            }
+        }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification,
                                                           object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshAfterWake() }
@@ -256,6 +293,15 @@ final class AppModel {
         }
     }
 
+    private func timeDidChange() {
+        NSTimeZone.resetSystemTimeZone()   // Foundation keeps the zone it first read
+        timeZoneID = TimeZone.current.identifier
+        calendar.timeDidChange()
+        clock = Date()
+        armMeetingAlarm()
+        refreshAfterWake()
+    }
+
     private func refreshAfterWake() {
         guard auth.isSignedIn else { return }
         Task {
@@ -274,6 +320,13 @@ final class AppModel {
         store.reset()
         calendar.reset()
         directory.reset()
+        // Reminders already queued name meetings and guests: none may arrive after signing out.
+        schedulePrepReminders()
+        let center = UNUserNotificationCenter.current()
+        center.getDeliveredNotifications { delivered in
+            center.removeDeliveredNotifications(withIdentifiers: delivered.map(\.request.identifier)
+                .filter { $0.hasPrefix("prep-") || $0.hasPrefix("digest-") })
+        }
     }
 
     /// After a successful sign-in: start fresh (it may be a different account) and sync.
@@ -338,6 +391,11 @@ final class AppModel {
             window.isReleasedWhenClosed = false
             window.level = .floating   // the panel floats above ordinary windows; so must this
             window.center()
+            // The window is kept when closed, so its fields never "disappear": end any editing
+            // on the way out, which is what saves a text field.
+            NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { note in
+                MainActor.assumeIsolated { (note.object as? NSWindow)?.makeFirstResponder(nil) }
+            }
             settingsWindow = window
         }
         NSApp.activate(ignoringOtherApps: true)
@@ -354,6 +412,10 @@ final class AppModel {
         var frame = window.frameRect(forContentRect: NSRect(x: 0, y: 0, width: width, height: min(height, limit - 40)))
         guard abs(frame.height - window.frame.height) >= 1 || abs(frame.width - window.frame.width) >= 1 else { return }
         frame.origin = NSPoint(x: window.frame.minX, y: window.frame.maxY - frame.height)
+        // Growing must not push the bottom of the window off the screen.
+        if let visible = (window.screen ?? NSScreen.main)?.visibleFrame, frame.minY < visible.minY {
+            frame.origin.y = min(visible.minY, visible.maxY - frame.height)
+        }
         window.setFrame(frame, display: true)
     }
 
@@ -426,7 +488,9 @@ final class AppModel {
     /// Sends today's digest once, on a working day, the first time the calendar is loaded after 6:00.
     func sendDigestIfDue() {
         let now = Date(), cal = Calendar.current
-        let day = now.formatted(.iso8601.year().month().day())
+        // The local day: the UTC date changes in the middle of the day away from Greenwich,
+        // which sent the digest twice, or in the afternoon.
+        let day = now.formatted(Date.ISO8601FormatStyle(timeZone: cal.timeZone).year().month().day())
         guard sendsDigest, !isDemo, showsCalendar, calendar.hasLoaded, cal.component(.hour, from: now) >= 6,
               calendar.focus.weekdays.contains(cal.component(.weekday, from: now)),
               UserDefaults.standard.string(forKey: "digestDay") != day else { return }
@@ -470,6 +534,158 @@ final class AppModel {
             ?? titles.firstIndex { $0.lowercased().contains(typed) }
         guard let match else { NSSound.beep(); return }
         calendar.setExtraTimeZone(ids[match], slot: slot)
+    }
+
+    // MARK: Prep reminder
+
+    /// Whether a notification goes out ahead of each meeting with outside guests (Settings ▸ Meetings).
+    private(set) var sendsPrepReminder = UserDefaults.standard.object(forKey: "prepReminder") as? Bool ?? true
+    /// How many minutes ahead.
+    private(set) var prepLeadMinutes = UserDefaults.standard.object(forKey: "prepReminderLead") as? Int ?? 15
+    static let prepLeadChoices = [5, 10, 15, 30, 60]
+    @ObservationIgnored fileprivate var prepGeneration = 0
+    /// The meeting of a reminder clicked before the calendar was loaded.
+    @ObservationIgnored private var pendingMeetingKey: String?
+
+    func setSendsPrepReminder(_ on: Bool) {
+        sendsPrepReminder = on
+        UserDefaults.standard.set(on, forKey: "prepReminder")
+        schedulePrepReminders()
+    }
+
+    func setPrepLeadMinutes(_ minutes: Int) {
+        prepLeadMinutes = minutes
+        UserDefaults.standard.set(minutes, forKey: "prepReminderLead")
+        schedulePrepReminders()
+    }
+
+    /// "In 15 min: Customer demo" with who is coming from outside, your prep notes and the documents.
+    func prepReminder(for meeting: Meeting) -> (title: String, body: String) {
+        let outside = meeting.attendees.filter { !$0.isSelf && $0.isExternal }
+        var lines: [String] = []
+        if !outside.isEmpty {
+            let names = outside.prefix(3).map(\.name).joined(separator: ", ") + (outside.count > 3 ? " +\(outside.count - 3)" : "")
+            let domains = meeting.externalDomains.prefix(2).joined(separator: ", ")
+            lines.append("With \(names)" + (domains.isEmpty ? "" : " (\(domains))"))
+        }
+        let notes = meeting.prepNotes.split(whereSeparator: \.isNewline).first.map(String.init)
+        if let notes, !notes.isEmpty { lines.append("Prep: \(notes)") }
+        let files = meeting.attachments.count + meeting.links.count
+        if files > 0 { lines.append(files == 1 ? "1 document attached" : "\(files) documents attached") }
+        if let service = meeting.link?.service, service != .other { lines.append("On \(service.rawValue)") }
+        return ("In \(prepLeadMinutes) min: \(meeting.title)", lines.joined(separator: "\n"))
+    }
+
+    /// The meetings with outside guests you are expected at in the next two days.
+    private func prepMeetings(now: Date) -> [Meeting] {
+        calendar.meetings.filter {
+            calendar.shows($0.myResponse) && !$0.isDeclined && $0.hasGuests && $0.audience == .outside
+                && $0.start > now && $0.start < now.addingTimeInterval(48 * 3600)
+        }
+    }
+
+    /// Queues one notification per coming external meeting, replacing those queued before: the
+    /// system delivers them on time even if Voilà is busy or asleep.
+    func schedulePrepReminders() {
+        guard !isDemo else { return }
+        // Runs after every calendar change: only the latest run may queue anything, or an
+        // older one could bring back the reminder of a meeting just declined.
+        prepGeneration += 1
+        let generation = prepGeneration
+        let center = UNUserNotificationCenter.current()
+        let now = Date()
+        let lead = TimeInterval(prepLeadMinutes * 60)
+        let wanted = sendsPrepReminder && showsCalendar
+            ? prepMeetings(now: now).filter { $0.start.addingTimeInterval(-lead) > now } : []
+        let requests = wanted.map { meeting -> UNNotificationRequest in
+            let text = prepReminder(for: meeting)
+            let content = UNMutableNotificationContent()
+            content.title = text.title
+            content.body = text.body
+            content.sound = .default
+            content.userInfo = ["meeting": meeting.occurrenceKey]
+            let delay = meeting.start.addingTimeInterval(-lead).timeIntervalSince(now)
+            return UNNotificationRequest(identifier: "prep-\(meeting.occurrenceKey)", content: content,
+                                         trigger: UNTimeIntervalNotificationTrigger(timeInterval: max(1, delay), repeats: false))
+        }
+        center.getPendingNotificationRequests { pending in
+            // Only what is no longer wanted is removed; adding a request with a known identifier
+            // replaces it, so a reminder about to fire is never taken away and sent again.
+            let wanted = Set(requests.map(\.identifier))
+            center.removePendingNotificationRequests(withIdentifiers: pending.map(\.identifier)
+                .filter { $0.hasPrefix("prep-") && !wanted.contains($0) })
+            guard !requests.isEmpty else { return }
+            center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+                guard granted else { return }
+                Task { @MainActor in
+                    guard generation == AppModel.shared.prepGeneration else { return }
+                    requests.forEach { center.add($0) }
+                }
+            }
+        }
+    }
+
+    /// A click on a prep reminder opens that meeting's card.
+    func openMeeting(withKey key: String) {
+        guard let meeting = calendar.meetings.first(where: { $0.occurrenceKey == key }) else {
+            if !calendar.hasLoaded { pendingMeetingKey = key }
+            return
+        }
+        meetingCard.present([meeting], activate: true, beside: nil)
+    }
+
+    // MARK: Time held for a task
+
+    /// Whether tasks can be put on the calendar: the option is on and a calendar is connected.
+    var canScheduleTasks: Bool { calendar.schedulesTasks && showsCalendar }
+
+    /// How long a task's block is: what is left of its estimate, half an hour without one.
+    func blockLength(for task: GTask) -> TimeInterval {
+        let track = task.track
+        let left = track.estimate.map { $0 - track.spent } ?? 30 * 60
+        return min(4 * 3600, max(15 * 60, (left / 300).rounded(.up) * 300))
+    }
+
+    /// Puts a task on the calendar at `start` (the next free slot when nil), never longer than `limit`.
+    func schedule(taskID: String, at start: Date? = nil, limit: TimeInterval? = nil) {
+        guard canScheduleTasks, let task = store.task(withID: taskID), !task.isCompleted else { return }
+        var length = blockLength(for: task)
+        if let limit { length = max(15 * 60, min(length, limit)) }
+        guard let start = start ?? calendar.freeSlots(of: length, count: 1).first?.start else {
+            store.errorMessage = "No free slot of \(DurationFormat.short(length)) in the coming days."
+            return
+        }
+        Task {
+            do {
+                // Voilà can read the calendar but not yet change it: ask Google for that first.
+                if !isDemo, !auth.hasReplyAccess {
+                    try await auth.signIn()
+                    didSignIn()
+                    guard auth.hasReplyAccess else {
+                        store.errorMessage = "Voilà wasn't given the permission to add events to your calendar."
+                        return
+                    }
+                }
+                try await calendar.schedule(taskID: taskID, title: task.displayTitle, start: start, duration: length)
+            } catch is CancellationError {
+            } catch { store.errorMessage = error.localizedDescription }
+        }
+    }
+
+    func unschedule(taskID: String) {
+        Task {
+            do { try await calendar.unschedule(taskID: taskID) }
+            catch { store.errorMessage = error.localizedDescription }
+        }
+    }
+
+    /// "Today 14:00", "Tomorrow 9:30", "Mon 9:00".
+    static func slotLabel(_ date: Date, now: Date = .now) -> String {
+        let cal = Calendar.current
+        let time = date.formatted(date: .omitted, time: .shortened)
+        if cal.isDate(date, inSameDayAs: now) { return "Today \(time)" }
+        if let tomorrow = cal.date(byAdding: .day, value: 1, to: now), cal.isDate(date, inSameDayAs: tomorrow) { return "Tomorrow \(time)" }
+        return "\(date.formatted(.dateTime.weekday(.abbreviated))) \(time)"
     }
 
     /// Opens the meeting card on request (a click in the Today view or the menu bar).
@@ -663,8 +879,16 @@ struct VoilaApp: App {
                     .keyboardShortcut("n")
             }
             CommandGroup(before: .windowSize) {
-                Button("Close") { model.closePanel() }
-                    .keyboardShortcut("w")
+                // Closes the window in front: Settings, Tasks or Insights when one is, else the panel.
+                Button("Close") {
+                    if let key = NSApp.keyWindow, key.styleMask.contains(.closable), key.styleMask.contains(.titled),
+                       !(key is NSPanel) {
+                        key.performClose(nil)
+                    } else {
+                        model.closePanel()
+                    }
+                }
+                .keyboardShortcut("w")
                 Divider()
             }
             CommandGroup(after: .windowArrangement) {
@@ -764,6 +988,12 @@ final class DigestPresenter: NSObject, UNUserNotificationCenterDelegate {
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async
         -> UNNotificationPresentationOptions { [.banner, .list, .sound] }
+
+    /// A click on a prep reminder opens the meeting it is about.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        guard let key = response.notification.request.content.userInfo["meeting"] as? String else { return }
+        await MainActor.run { AppModel.shared.openMeeting(withKey: key) }
+    }
 }
 
 extension View {

@@ -68,6 +68,10 @@ final class LoopbackServer: @unchecked Sendable {
             readyContinuation?.resume(throwing: error)
             readyContinuation = nil
             finish(.failure(error))
+        case .cancelled:
+            // Cancelled before it was listening: whoever waits for the port must be let go.
+            readyContinuation?.resume(throwing: CancellationError())
+            readyContinuation = nil
         default:
             break
         }

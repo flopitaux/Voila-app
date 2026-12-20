@@ -33,8 +33,21 @@ final class TaskStore {
     private(set) var lists: [TaskList] = []
     private(set) var selectedListID: String?
     private(set) var tasks: [GTask] = [] {
-        didSet { updateTopics() }
+        didSet {
+            updateTopics()
+            // Google writes these dates in one format, in UTC: their text sorts as the dates do,
+            // so the whole history is ordered without parsing a date per comparison.
+            completedTasks = Array(tasks.filter(\.isCompleted)
+                .sorted { ($0.completed ?? "") > ($1.completed ?? "") }.prefix(30))
+        }
     }
+    /// The last tasks done, most recent first. Kept up to date with `tasks`: views read it often.
+    private(set) var completedTasks: [GTask] = []
+    /// Counts the changes made here (a task added, changed or deleted): a list read from Google
+    /// before one of them must not replace what is shown.
+    @ObservationIgnored private var localEdits = 0
+    /// Called when a task is done or deleted, so the time held for it can be given back.
+    @ObservationIgnored var onTaskClosed: ((String) -> Void)?
     /// Topics used by open tasks, in alphabetical order.
     private(set) var topics: [String] = []
     /// Palette slot of each topic (keyed by its lowercased name).
@@ -218,12 +231,6 @@ final class TaskStore {
 
     var assignedCount: Int { assignedGroups.reduce(0) { $0 + $1.items.count } }
 
-    var completedTasks: [GTask] {
-        tasks.filter(\.isCompleted)
-            .sorted { ($0.completedDate ?? .distantPast) > ($1.completedDate ?? .distantPast) }
-            .prefix(30).map { $0 }
-    }
-
     func count(in bucket: Bucket) -> Int {
         tasks.lazy.filter { !$0.isCompleted && $0.track.assignee == nil && self.bucket(of: $0) == bucket }.count
     }
@@ -232,7 +239,8 @@ final class TaskStore {
     var openCount: Int { count(in: .now) }
 
     var doneTodayCount: Int {
-        tasks.lazy.filter { $0.isCompleted && ($0.completedDate.map(Calendar.current.isDateInToday) ?? false) }.count
+        // Most recent first: stop at the first one done before today.
+        completedTasks.prefix { $0.completedDate.map(Calendar.current.isDateInToday) ?? false }.count
     }
 
     var nextTask: GTask? { items(in: .now).first?.task }
@@ -284,8 +292,17 @@ final class TaskStore {
         isLoading = true
         defer { isLoading = false }
         do {
-            let fetched = try await api.tasks(in: listID)
+            var stamp = localEdits
+            var fetched = try await api.tasks(in: listID)
+            // Something was changed here while the list was on its way: read it once more
+            // rather than bring back the older picture.
+            if stamp != localEdits, listID == selectedListID {
+                stamp = localEdits
+                fetched = try await api.tasks(in: listID)
+            }
             guard listID == selectedListID else { return true }
+            // Still changing: keep what is shown, the next poll catches up.
+            guard stamp == localEdits else { return true }
             tasks = fetched
             await syncFocus()
         } catch {
@@ -352,18 +369,23 @@ final class TaskStore {
     // MARK: - Mutations
 
     /// A task added while a topic is filtered takes that topic, unless another one is given.
-    func addTask(title: String, estimate: TimeInterval?, due: Date?, topic: String? = nil) async {
+    /// `isNow` puts it in Now rather than Later; `assignee` ("Ana Silva <ana@acme.com>") in Assigned.
+    func addTask(title: String, estimate: TimeInterval?, due: Date?, topic: String? = nil,
+                 isNow: Bool = false, assignee: String? = nil) async {
         guard let listID = selectedListID else { return }
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return }
         var fields: [String: Any] = ["title": title]
-        let notes = NotesCodec.compose(body: "", track: TrackInfo(estimate: estimate,
-                                                                 topic: canonicalTopic(topic) ?? activeTopic))
+        let assignee = assignee?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let notes = NotesCodec.compose(body: "", track: TrackInfo(estimate: estimate, isNow: isNow,
+                                                                 topic: canonicalTopic(topic) ?? activeTopic,
+                                                                 assignee: assignee?.isEmpty == false ? assignee : nil))
         if !notes.isEmpty { fields["notes"] = notes }
         if let due { fields["due"] = DueDate.string(from: due) }
         do {
             let created = try await api.insert(in: listID, fields: fields)
-            if listID == selectedListID { tasks.append(created) }
+            localEdits += 1
+            if listID == selectedListID, !tasks.contains(where: { $0.id == created.id }) { tasks.append(created) }
         } catch {
             report(error)
         }
@@ -413,6 +435,7 @@ final class TaskStore {
             $0.completed = ISO8601.format(.now)
             if let notes = fields["notes"] as? String { $0.notes = notes }
         }
+        if self.task(withID: task.id)?.isCompleted == true { onTaskClosed?(task.id) }
         // Open subtasks of a Now task were active through their parent: keep them in Now.
         if wasNow {
             for child in tasks where child.parent == task.id && !child.isCompleted && !child.track.isNow {
@@ -516,8 +539,9 @@ final class TaskStore {
     /// and to the active topic, so moves go by what is on screen.
     private func openSiblings(parent: String?, in section: Bucket) -> [GTask] {
         let filter = activeTopic
+        // As `items(in:)` lists them: assigned tasks have their own list.
         return tasks.filter { !$0.isCompleted && $0.parent == parent
-                              && (parent != nil || (bucket(of: $0) == section && matches($0, topic: filter))) }
+                              && (parent != nil || ($0.track.assignee == nil && bucket(of: $0) == section && matches($0, topic: filter))) }
             .sorted { ($0.position ?? "") < ($1.position ?? "") }
     }
 
@@ -606,13 +630,17 @@ final class TaskStore {
     func delete(_ task: GTask) async {
         let listID = listID(for: task)
         if focusTask?.id == task.id { setFocus(nil, listID: nil) }
-        let snapshot = tasks
+        localEdits += 1
         tasks.removeAll { $0.id == task.id }
         do {
             try await api.delete(task.id, in: listID)
+            onTaskClosed?(task.id)
         } catch {
-            tasks = snapshot
+            // Only this task comes back: what else changed meanwhile stays.
+            localEdits += 1
+            if !tasks.contains(where: { $0.id == task.id }) { tasks.append(task) }
             report(error)
+            await refresh()
         }
     }
 
@@ -664,13 +692,19 @@ final class TaskStore {
 
     /// Optimistically applies `change` locally, PATCHes the server, then adopts the server's copy.
     private func mutate(_ task: GTask, listID: String, fields: [String: Any], change: (inout GTask) -> Void) async {
-        var local = tasks.first { $0.id == task.id } ?? task
+        let before = tasks.first { $0.id == task.id } ?? task
+        var local = before
         change(&local)
+        localEdits += 1
         apply(local)
         do {
             let server = try await api.patch(task.id, in: listID, fields: fields)
+            localEdits += 1
             apply(server)
         } catch {
+            // Not saved: show the task as it was, even if the list can't be read again (offline).
+            localEdits += 1
+            apply(before)
             report(error)
             await refresh()
         }

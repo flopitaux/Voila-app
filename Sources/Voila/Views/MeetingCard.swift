@@ -297,7 +297,12 @@ private struct MeetingDetail: View {
     @State private var showsPrep = ProcessInfo.processInfo.environment["VOILA_DEMO_PREP"] == "1"
 
     private var hasTopics: Bool {
-        !meeting.topics.isEmpty || !meeting.prepNotes.isEmpty || !meeting.attachments.isEmpty
+        !meeting.topics.isEmpty || !meeting.prepNotes.isEmpty || !meeting.attachments.isEmpty || agendaGuest != nil
+    }
+    /// In a 1:1, the other person, when the agenda option is on: the card lists what to raise with them.
+    private var agendaGuest: Meeting.Attendee? {
+        guard AgendaStore.shared.isOn, meeting.kind == .oneOnOne else { return nil }
+        return meeting.attendees.first { !$0.isSelf && $0.email != nil }
     }
     /// Long notes (a prep brief): the topics get most of a wider card.
     private var hasLongTopics: Bool { max(meeting.topics.count, meeting.prepNotes.count) > 500 }
@@ -568,6 +573,13 @@ private struct MeetingDetail: View {
 
     private var topics: some View {
         VStack(alignment: .leading, spacing: 14) {
+            if let guest = agendaGuest, let email = guest.email {
+                sectionTitle("To raise with \(guest.name.split(separator: " ").first.map(String.init) ?? guest.name)",
+                             count: AgendaStore.shared.openCount(for: email))
+                AgendaList(email: email)
+                    .font(.voila(14))
+                    .padding(.bottom, 6)
+            }
             if hasTabs {
                 topicsPicker
                 // Both texts are laid out, so the card keeps one size whichever tab is showing.
@@ -578,7 +590,7 @@ private struct MeetingDetail: View {
             } else if !meeting.prepNotes.isEmpty {
                 sectionTitle("Prep notes", count: nil)
                 notes(meeting.prepNotes)
-            } else {
+            } else if !meeting.topics.isEmpty || agendaGuest == nil {
                 sectionTitle("Description", count: nil)
                 if !meeting.topics.isEmpty { notes(meeting.topics) }
             }

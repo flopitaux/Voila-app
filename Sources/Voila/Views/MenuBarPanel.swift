@@ -185,8 +185,10 @@ struct DayTimeline: View {
     var now: Date
     /// The day drawn (any moment of it); today unless the user stepped to another day.
     var day: Date
-    /// One more column of hours for each other time zone, left of the local one.
+    /// The other time zones: the moment under the pointer is shown in each, in a small tag.
     var extraZones: [TimeZone] = []
+    /// Where the pointer is over the timeline, nil when it is elsewhere.
+    @State private var pointer: CGPoint?
     var onOpen: (Meeting) -> Void
     var onJoin: (Meeting) -> Void
 
@@ -194,7 +196,7 @@ struct DayTimeline: View {
 
     private static let hourHeight: CGFloat = 50
     private static let labelWidth: CGFloat = 36
-    private var gutter: CGFloat { 44 + CGFloat(extraZones.count) * (Self.labelWidth + 6) }
+    private let gutter: CGFloat = 44
 
     /// A meeting with its column among the meetings it overlaps.
     private struct Slot: Identifiable {
@@ -254,22 +256,6 @@ struct DayTimeline: View {
         let hours = self.hours
         let height = CGFloat(hours.upperBound - hours.lowerBound) * Self.hourHeight
         VStack(alignment: .leading, spacing: 2) {
-          if !extraZones.isEmpty {
-            // Which column is which: "🇮🇳  🇫🇷  PST" (the zone's short name when it has no flag).
-            HStack(spacing: 6) {
-                ForEach(extraZones, id: \.identifier) { zone in
-                    Text(SecondTimeZone.flag(zone) ?? SecondTimeZone.short(zone, at: day))
-                        .frame(width: Self.labelWidth, alignment: .trailing)
-                        .help(SecondTimeZone.short(zone, at: day))
-                }
-                Text(SecondTimeZone.flag(.current) ?? SecondTimeZone.short(.current, at: day))
-                    .frame(width: Self.labelWidth, alignment: .trailing)
-                    .help(SecondTimeZone.short(.current, at: day))
-            }
-            .font(.voila(9, .semibold))
-            .foregroundStyle(.tertiary)
-            .lineLimit(1)
-          }
           ScrollViewReader { proxy in
             ScrollView {
                 ZStack(alignment: .topLeading) {
@@ -298,10 +284,21 @@ struct DayTimeline: View {
                     }
                 }
                 .frame(height: height + 8, alignment: .top)
+                .overlay(alignment: .topLeading) { zoneTag(hours, height: height) }
+                .contentShape(Rectangle())
+                .onContinuousHover { phase in
+                    if case .active(let point) = phase { pointer = point } else { pointer = nil }
+                }
                 .padding(.top, 6)
             }
             .scrollIndicators(.never)
             .frame(height: min(height + 14, 520))
+            #if DEBUG
+            // VOILA_DEMO_HOVER=<points from the top of the day> shows the time zone tag there, for screenshots.
+            .task {
+                if let y = ProcessInfo.processInfo.environment["VOILA_DEMO_HOVER"].flatMap(Double.init) { pointer = CGPoint(x: 120, y: y) }
+            }
+            #endif
             .onAppear { if isToday { proxy.scrollTo("now", anchor: .center) } }
           }
         }
@@ -311,13 +308,6 @@ struct DayTimeline: View {
     private func grid(_ hours: ClosedRange<Int>) -> some View {
         ForEach(Array(hours), id: \.self) { hour in
             HStack(spacing: 6) {
-                ForEach(extraZones, id: \.identifier) { zone in
-                    Text(label(hour, in: zone))
-                        .font(.voila(10))
-                        .monospacedDigit()
-                        .foregroundStyle(.tertiary)
-                        .frame(width: Self.labelWidth, alignment: .trailing)
-                }
                 Text(label(hour))
                     .font(.voila(10, .medium))
                     .monospacedDigit()
@@ -330,9 +320,42 @@ struct DayTimeline: View {
         }
     }
 
-    private func label(_ hour: Int, in zone: TimeZone = .current) -> String {
+    private func label(_ hour: Int) -> String {
         let date = Calendar.current.startOfDay(for: day).addingTimeInterval(TimeInterval(hour) * 3600)
-        return hour == 24 ? "" : SecondTimeZone.time(date, in: zone)
+        return hour == 24 ? "" : SecondTimeZone.time(date, in: .current)
+    }
+
+    /// The moment under the pointer (to the quarter hour) in the other time zones:
+    /// "12:15 · 🇮🇳 01:45 · 🇫🇷 21:15", with a hairline across the day. Night hours there are amber.
+    @ViewBuilder private func zoneTag(_ hours: ClosedRange<Int>, height: CGFloat) -> some View {
+        if !extraZones.isEmpty, let pointer, pointer.y >= 0, pointer.y <= height {
+            let quarters = (Double(pointer.y / Self.hourHeight) * 4).rounded()
+            let date = Calendar.current.startOfDay(for: day)
+                .addingTimeInterval((Double(hours.lowerBound) + quarters / 4) * 3600)
+            let lineY = CGFloat(quarters / 4) * Self.hourHeight
+            ZStack(alignment: .topLeading) {
+                Rectangle().fill(Theme.tint.opacity(0.45)).frame(height: 1)
+                    .padding(.leading, gutter).offset(y: lineY)
+                HStack(spacing: 6) {
+                    Text(SecondTimeZone.time(date, in: .current)).fontWeight(.semibold)
+                    ForEach(extraZones, id: \.identifier) { zone in
+                        let hour = Calendar.current.dateComponents(in: zone, from: date).hour ?? 12
+                        Text("\(SecondTimeZone.flag(zone) ?? SecondTimeZone.short(zone, at: date)) \(SecondTimeZone.time(date, in: zone))")
+                            .foregroundStyle(hour >= 22 || hour < 7 ? AnyShapeStyle(Theme.warnText) : AnyShapeStyle(.secondary))
+                    }
+                }
+                .font(.voila(10.5))
+                .monospacedDigit()
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, 7).padding(.vertical, 3)
+                .background(Theme.surface, in: Capsule())
+                .overlay(Capsule().strokeBorder(Theme.cardStroke))
+                // Above the line, or under it at the very top of the day.
+                .offset(x: gutter + 4, y: lineY < 26 ? lineY + 5 : lineY - 24)
+            }
+            .allowsHitTesting(false)
+        }
     }
 
     private func nowLine(_ hours: ClosedRange<Int>) -> some View {
