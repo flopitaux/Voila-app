@@ -256,6 +256,7 @@ struct DayTimeline: View {
         let hours = self.hours
         let height = CGFloat(hours.upperBound - hours.lowerBound) * Self.hourHeight
         VStack(alignment: .leading, spacing: 2) {
+          zoneLine(hours, height: height)
           ScrollViewReader { proxy in
             ScrollView {
                 ZStack(alignment: .topLeading) {
@@ -325,36 +326,45 @@ struct DayTimeline: View {
         return hour == 24 ? "" : SecondTimeZone.time(date, in: .current)
     }
 
-    /// The moment under the pointer (to the quarter hour) in the other time zones:
-    /// "12:15 · 🇮🇳 01:45 · 🇫🇷 21:15", with a hairline across the day. Night hours there are amber.
+    /// The moment under the pointer, to the quarter hour; nil when the pointer is elsewhere.
+    private func pointed(_ hours: ClosedRange<Int>, height: CGFloat) -> (date: Date, y: CGFloat)? {
+        guard !extraZones.isEmpty, let pointer, pointer.y >= 0, pointer.y <= height else { return nil }
+        let quarters = (Double(pointer.y / Self.hourHeight) * 4).rounded()
+        let date = Calendar.current.startOfDay(for: day).addingTimeInterval((Double(hours.lowerBound) + quarters / 4) * 3600)
+        return (date, CGFloat(quarters / 4) * Self.hourHeight)
+    }
+
+    /// A small mark beside the hours at the moment under the pointer.
     @ViewBuilder private func zoneTag(_ hours: ClosedRange<Int>, height: CGFloat) -> some View {
-        if !extraZones.isEmpty, let pointer, pointer.y >= 0, pointer.y <= height {
-            let quarters = (Double(pointer.y / Self.hourHeight) * 4).rounded()
-            let date = Calendar.current.startOfDay(for: day)
-                .addingTimeInterval((Double(hours.lowerBound) + quarters / 4) * 3600)
-            let lineY = CGFloat(quarters / 4) * Self.hourHeight
-            ZStack(alignment: .topLeading) {
-                Rectangle().fill(Theme.tint.opacity(0.45)).frame(height: 1)
-                    .padding(.leading, gutter).offset(y: lineY)
-                HStack(spacing: 6) {
-                    Text(SecondTimeZone.time(date, in: .current)).fontWeight(.semibold)
-                    ForEach(extraZones, id: \.identifier) { zone in
-                        let hour = Calendar.current.dateComponents(in: zone, from: date).hour ?? 12
-                        Text("\(SecondTimeZone.flag(zone) ?? SecondTimeZone.short(zone, at: date)) \(SecondTimeZone.time(date, in: zone))")
-                            .foregroundStyle(hour >= 22 || hour < 7 ? AnyShapeStyle(Theme.warnText) : AnyShapeStyle(.secondary))
-                    }
+        if let at = pointed(hours, height: height) {
+            Capsule().fill(Theme.tint).frame(width: 10, height: 2)
+                .offset(x: gutter - 12, y: at.y - 1)
+                .allowsHitTesting(false)
+        }
+    }
+
+    /// One quiet line above the day: the other time zones, at the moment under the pointer
+    /// ("19:15 · 🇮🇳 08:45 · 🇫🇷 04:15") or now when the pointer is elsewhere. Night hours there are amber.
+    @ViewBuilder private func zoneLine(_ hours: ClosedRange<Int>, height: CGFloat) -> some View {
+        if !extraZones.isEmpty {
+            let at = pointed(hours, height: height)
+            let date = at?.date ?? now
+            HStack(spacing: 8) {
+                Text(at == nil ? "Now" : SecondTimeZone.time(date, in: .current))
+                    .fontWeight(.semibold)
+                    .foregroundStyle(at == nil ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.secondary))
+                    .frame(width: Self.labelWidth, alignment: .trailing)
+                ForEach(extraZones, id: \.identifier) { zone in
+                    let hour = Calendar.current.dateComponents(in: zone, from: date).hour ?? 12
+                    Text("\(SecondTimeZone.flag(zone) ?? SecondTimeZone.short(zone, at: date)) \(SecondTimeZone.time(date, in: zone))")
+                        .foregroundStyle(hour >= 22 || hour < 7 ? AnyShapeStyle(Theme.warnText) : AnyShapeStyle(.secondary))
                 }
-                .font(.voila(10.5))
-                .monospacedDigit()
-                .lineLimit(1)
-                .fixedSize()
-                .padding(.horizontal, 7).padding(.vertical, 3)
-                .background(Theme.surface, in: Capsule())
-                .overlay(Capsule().strokeBorder(Theme.cardStroke))
-                // Above the line, or under it at the very top of the day.
-                .offset(x: gutter + 4, y: lineY < 26 ? lineY + 5 : lineY - 24)
+                Spacer(minLength: 0)
             }
-            .allowsHitTesting(false)
+            .font(.voila(10))
+            .monospacedDigit()
+            .lineLimit(1)
+            .help("The time in your other time zones. Point at the day to read another moment.")
         }
     }
 

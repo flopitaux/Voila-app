@@ -195,7 +195,7 @@ struct SettingsView: View {
                         Spacer()
                     }
                 }
-                note("The second and third are shown on the meeting card, and on the timeline when you point at a time of the day, each with its country's flag. To change the primary one, change the time zone in System Settings.")
+                note("The second and third are shown on the meeting card, and on a line above the timeline (now, or the time you point at), each with its country's flag. To change the primary one, change the time zone in System Settings.")
             }
 
             section("Internal Email Domains") {
