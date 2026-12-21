@@ -2,7 +2,7 @@
 
 > Voilà is a free, open-source macOS app that keeps your Google Tasks and your Google Calendar in an always-on-top panel: a focus timer, a card with a Join button when a meeting starts, a window to plan the day, and insights on where your time goes. Built by Francois Lopitaux.
 
-- Maker: Francois Lopitaux (https://github.com/flopitaux)
+- Maker: Francois Lopitaux (https://github.com/flopitaux). Contact: LinkedIn, https://www.linkedin.com/in/flopitaux
 - Price: free, open source under the MIT license, no ads
 - Platform: macOS 26 or later, Apple Silicon and Intel. There is no Windows, iOS, Android or web version.
 - Current version: 2.0 (December 2026)
@@ -18,9 +18,14 @@
 - Insights: hours in meetings and in focus for the week, 30 or 60 days, by type of meeting and by person; a 1:1s view for a manager's reports.
 - Calendar care, each with its own switch: colors by type of meeting, focus time protection (focus blocks when free time runs low), calendar sync from a second Google account as busy blocks, meeting checks, a morning digest, a prep reminder before meetings with outside guests, and a private 1:1 agenda per person.
 
-## Privacy
+## About the maker
 
-- Voilà runs on the Mac and there is no Voilà server. Tasks and events travel only between the Mac and Google.
+Francois Lopitaux loves productivity: never being late, knowing what is coming, and being able to organize his day. He used other apps for years, and as a builder he decided to build his own. Voilà is the result.
+
+## Privacy and security
+
+- There is no Voilà server and no Voilà account. The app runs on the Mac and talks directly to Google over an encrypted connection; tasks and events travel only between the personal computer and the user's Google account.
+- Sign-in happens on Google's own page; Voilà never sees the password, and its access token stays in the macOS Keychain. Google has verified the app, Apple has notarized it, and the code is open source.
 - Google permissions: Google Tasks, the events on the calendars the user owns, and the organization's directory (read-only).
 - On the calendar, Voilà sends the user's own reply to invitations and adds or removes only blocks it created itself (time held for a task, focus blocks, sync copies), plus the color of the user's own copy of an event. It never invites anyone.
 - Anonymous usage statistics (which features are used, never content) are sent to PostHog and can be turned off in Settings.
