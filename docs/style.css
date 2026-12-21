@@ -91,19 +91,6 @@ header.site nav a:hover { color: var(--text); }
 
 h2 { letter-spacing: -0.2px; }
 
-.eyebrow {
-  display: inline-block;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.6px;
-  text-transform: uppercase;
-  color: var(--tint);
-  border: 1px solid color-mix(in srgb, var(--tint) 40%, transparent);
-  border-radius: 999px;
-  padding: 1px 9px;
-  margin-bottom: 8px;
-}
-
 .features {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
