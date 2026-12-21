@@ -16,7 +16,8 @@
 #                                  the published app sends nothing and hides the switch
 #
 # Each release also adds an entry to docs/appcast.xml on main (the Sparkle auto-update feed served
-# at https://voila-app.dev/appcast.xml). Bump CFBundleVersion for every release.
+# at https://voila-app.dev/appcast.xml) and points the website's Download buttons (docs/index.html)
+# at the new DMG. Bump CFBundleVersion for every release.
 name: Release
 
 on:
@@ -163,10 +164,13 @@ jobs:
             --version "$VERSION" --build "$BUILD" \
             --url "https://github.com/${{ github.repository }}/releases/download/$TAG/Voila-$VERSION.dmg" \
             --signature "$SPARKLE_SIGNATURE" --notes-html "$RUNNER_TEMP/notes.html"
+          # The website's Download buttons start the download of this DMG directly.
+          sed -E -i '' "s#releases/download/v[^/\"]+/Voila-[^/\"]+\.dmg#releases/download/$TAG/Voila-$VERSION.dmg#g" site/docs/index.html
+          grep -q "releases/download/$TAG/Voila-$VERSION.dmg" site/docs/index.html
           cd site
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs/appcast.xml
+          git add docs/appcast.xml docs/index.html
           git commit -m "Appcast: Voilà $VERSION (build $BUILD)"
           git push origin main
           echo "Appcast updated: https://voila-app.dev/appcast.xml" >> "$GITHUB_STEP_SUMMARY"
