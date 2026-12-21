@@ -11,6 +11,9 @@
 #   NOTARY_API_ISSUER_ID           its Issuer ID
 #   GOOGLE_OAUTH_CLIENT_JSON       contents of GoogleOAuthClient.json (Desktop OAuth client)
 #   SPARKLE_PRIVATE_KEY            Sparkle EdDSA private key (from `generate_keys -x`), signs updates
+# Optional:
+#   POSTHOG_KEY                    PostHog project key for anonymous usage statistics; without it
+#                                  the published app sends nothing and hides the switch
 #
 # Each release also adds an entry to docs/appcast.xml on main (the Sparkle auto-update feed served
 # at https://voila-app.dev/appcast.xml). Bump CFBundleVersion for every release.
@@ -109,6 +112,7 @@ jobs:
         env:
           NOTARY_KEY_ID: ${{ secrets.NOTARY_API_KEY_ID }}
           NOTARY_ISSUER_ID: ${{ secrets.NOTARY_API_ISSUER_ID }}
+          POSTHOG_KEY: ${{ secrets.POSTHOG_KEY }}
         run: ./scripts/release.sh
 
       - name: Verify Gatekeeper acceptance
