@@ -135,11 +135,24 @@ struct TodayAgenda: View {
 
     private func header(day: Date, count: Int) -> some View {
         HStack(spacing: 6) {
-            Image(systemName: "calendar").font(.system(size: 10, weight: .semibold))
-            Text(day.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated)))
-            if model.showsCalendar, model.calendar.hasLoaded {
-                Text("\(count)").monospacedDigit().foregroundStyle(.tertiary)
+            let canSummarize = model.showsCalendar && model.calendar.hasLoaded
+            Button { model.showDayPlan(dayOffset: dayOffset) } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "calendar").font(.system(size: 10, weight: .semibold))
+                    Text(day.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated)))
+                    if canSummarize {
+                        Text("\(count)").monospacedDigit().foregroundStyle(.tertiary)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 8, weight: .bold))
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .pointerStyle(canSummarize ? .link : .default)
+            .disabled(!canSummarize)
+            .help("Open the day: meetings, free time and tasks, and plan it")
             Spacer()
             if model.showsCalendar { dayPicker }
         }
@@ -502,7 +515,7 @@ private struct IssuesRow: View {
 
 /// Makes a free stretch of the day take a task dragged from the list: the task gets a block on
 /// the calendar that starts there, for its estimate or until the stretch ends.
-private struct TaskSlot: ViewModifier {
+struct TaskSlot: ViewModifier {
     @Environment(AppModel.self) private var model
     var start: Date
     var limit: TimeInterval?
@@ -536,6 +549,6 @@ private struct TaskSlot: ViewModifier {
     }
 }
 
-private extension View {
+extension View {
     func taskSlot(start: Date, limit: TimeInterval?) -> some View { modifier(TaskSlot(start: start, limit: limit)) }
 }

@@ -72,7 +72,17 @@ final class AppModel {
     @ObservationIgnored private let meetingCard = MeetingCardController()
     @ObservationIgnored private var meetingAlarm: Task<Void, Never>?
     @ObservationIgnored private var settingsWindow: NSWindow?
-    @ObservationIgnored private var insightsWindow: NSWindow?
+    @ObservationIgnored private let workToolbar = WorkToolbar()
+    /// The Day, Tasks and Insights window shows one of them, picked with the toggle in the
+    /// middle of its title bar.
+    enum WorkTab: String, CaseIterable { case day = "Day", tasks = "Tasks", insights = "Insights" }
+    /// The tabs there are: no Tasks in calendar-only mode, no Insights without a calendar.
+    var workTabs: [WorkTab] {
+        WorkTab.allCases.filter { $0 == .day || ($0 == .tasks && hasTasksTab) || ($0 == .insights && showsCalendar) }
+    }
+    private(set) var workTab = WorkTab.day
+    /// The day the Day tab shows, in days from today.
+    var dayPlanOffset = 0
     @ObservationIgnored private var tasksWindow: NSWindow?
 
     /// Ticks every 15 s so the menu bar can show the running task's minutes.
@@ -216,6 +226,12 @@ final class AppModel {
             // VOILA_DEMO_INSIGHTS=week or 1:1s opens the Insights window; VOILA_DEMO_DIGEST=1 prints the digest.
             if ProcessInfo.processInfo.environment["VOILA_DEMO_INSIGHTS"] != nil { showInsights() }
             if ProcessInfo.processInfo.environment["VOILA_DEMO_TASKS"] == "1" { showTasksBoard() }
+            // VOILA_DEMO_DAY=1 opens the Day window on tomorrow (0: today); VOILA_DEMO_PLAN=1 also plans that day.
+            if let offset = ProcessInfo.processInfo.environment["VOILA_DEMO_DAY"].flatMap({ Int($0) }) {
+                showDayPlan(dayOffset: offset)
+                if ProcessInfo.processInfo.environment["VOILA_DEMO_PLAN"] == "1",
+                   let day = Calendar.current.date(byAdding: .day, value: offset, to: .now) { planDay(day) }
+            }
             // VOILA_DEMO_SCHEDULE=3 holds time for that task in the next free slot.
             // "2:35" starts it that many minutes from now instead, for 20 minutes at most.
             if let ask = ProcessInfo.processInfo.environment["VOILA_DEMO_SCHEDULE"]?.split(separator: ":"), let id = ask.first {
@@ -442,39 +458,129 @@ final class AppModel {
         window.setFrame(frame, display: true)
     }
 
-    /// Opens the Tasks window: Now, Later and Completed side by side, with room to work.
+    /// Opens the Tasks tab of the Day and Tasks window: Now, Later and Completed side by side.
     func showTasksBoard() {
         Analytics.track("window_opened", ["window": .word("tasks")])
+        showWork(.tasks)
+    }
+
+    /// Opens the Day tab: the meetings, the free time and the tasks of one day, and a way to
+    /// put the tasks into the free time. `dayOffset` is the day it opens on, in days from today.
+    func showDayPlan(dayOffset: Int = 0) {
+        Analytics.track("window_opened", ["window": .word("day")])
+        dayPlanOffset = dayOffset
+        showWork(.day)
+    }
+
+    /// Whether the window has a Tasks tab to switch to (not in calendar-only mode).
+    var hasTasksTab: Bool { showsTasks && !isCalendarOnly }
+
+    /// The toggle in the window's title bar.
+    func setWorkTab(_ tab: WorkTab) {
+        workTab = workTabs.contains(tab) ? tab : .day
+        guard let window = tasksWindow else { return }
+        window.title = workTab == .day ? "Your Day" : workTab.rawValue
+        // The Tasks columns need more width than the day: the window grows to it, from its top left corner.
+        let minimum = workTab == .tasks ? NSSize(width: 980, height: 480) : NSSize(width: 720, height: 420)
+        window.contentMinSize = minimum
+        let content = window.contentRect(forFrameRect: window.frame).size
+        if content.width < minimum.width || content.height < minimum.height {
+            var frame = window.frameRect(forContentRect: NSRect(x: 0, y: 0, width: max(content.width, minimum.width),
+                                                                height: max(content.height, minimum.height)))
+            frame.origin = NSPoint(x: window.frame.minX, y: window.frame.maxY - frame.height)
+            if let visible = (window.screen ?? NSScreen.main)?.visibleFrame {
+                frame.origin.x = max(visible.minX, min(frame.origin.x, visible.maxX - frame.width))
+            }
+            window.setFrame(frame, display: true, animate: true)
+        }
+    }
+
+    private func showWork(_ tab: WorkTab) {
         if tasksWindow == nil {
-            let window = NSWindow(contentViewController: NSHostingController(rootView: TasksBoard().environment(self).font(.voila(13))))
+            let window = NSWindow(contentViewController: NSHostingController(rootView: WorkView().environment(self).font(.voila(13))))
             window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
-            window.title = "Tasks"
             window.isReleasedWhenClosed = false
-            window.setContentSize(NSSize(width: 1280, height: 720))
-            window.setFrameAutosaveName("TasksBoard")   // comes back where it was left
-            if !window.setFrameUsingName("TasksBoard") { window.center() }
+            window.setContentSize(NSSize(width: 1180, height: 720))
+            window.setFrameAutosaveName("WorkWindow2")   // comes back where it was left
+            if !window.setFrameUsingName("WorkWindow2") { window.center() }
+            // Day | Tasks | Insights, in the middle of the title bar.
+            let toolbar = NSToolbar(identifier: "WorkToolbar")
+            workToolbar.model = self
+            toolbar.delegate = workToolbar
+            toolbar.displayMode = .iconOnly
+            toolbar.allowsUserCustomization = false
+            toolbar.centeredItemIdentifiers = [WorkToolbar.tabs]
+            window.toolbar = toolbar
+            window.toolbarStyle = .unified
             tasksWindow = window
         }
+        setWorkTab(tab)
         NSApp.activate(ignoringOtherApps: true)
         tasksWindow?.makeKeyAndOrderFront(nil)
     }
 
-    /// Opens the Insights window (where the week went, and the 1:1s), or brings it back to the front.
+    /// Opens the Insights tab (where the week went, and the 1:1s).
     func showInsights() {
         Analytics.track("window_opened", ["window": .word("insights")])
-        // A fresh window each time, so the figures are read again.
-        insightsWindow?.close()
-        let content = NSHostingController(rootView: InsightsView().environment(self).font(.voila(13))
-            .reportingHeight { [weak self] height in self?.fit(self?.insightsWindow, width: 480, height: height) })
-        let window = NSWindow(contentViewController: content)
-        window.styleMask = [.titled, .closable]
-        window.title = "Insights"
-        window.isReleasedWhenClosed = false
-        window.level = .floating
-        window.center()
-        insightsWindow = window
-        NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
+        showWork(.insights)
+    }
+
+    /// The tasks whose deadline is coming, after `day`: due within the next `days` days, and
+    /// not among the tasks of the day itself. Soonest first.
+    func upcomingTasks(after day: Date, now: Date = .now, days: Int = 7) -> [GTask] {
+        let cal = Calendar.current
+        guard let from = cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: day)),
+              let until = cal.date(byAdding: .day, value: days, to: from) else { return [] }
+        let ofDay = Set(tasks(on: day, now: now).map(\.id))
+        return store.tasks.filter { task in
+            guard !task.isCompleted, task.parent == nil, task.track.assignee == nil, !ofDay.contains(task.id),
+                  let due = task.dueDate else { return false }
+            return due >= from && due < until
+        }.sorted { ($0.dueDate ?? .distantFuture) < ($1.dueDate ?? .distantFuture) }
+    }
+
+    /// The tasks that belong to a day. Today: what is in Now, what is due or overdue, and what
+    /// has time held today. Another day: what is due that day or has time held that day.
+    /// Your own top-level tasks only, in the order of the list.
+    func tasks(on day: Date, now: Date = .now) -> [GTask] {
+        let cal = Calendar.current
+        let isToday = cal.isDate(day, inSameDayAs: now)
+        return store.tasks.filter { task in
+            guard !task.isCompleted, task.parent == nil, task.track.assignee == nil else { return false }
+            if let block = calendar.block(forTask: task.id, now: now), cal.isDate(block.start, inSameDayAs: day) { return true }
+            if isToday { return store.bucket(of: task) == .now || store.isDue(task) }
+            return task.dueDate.map { cal.isDate($0, inSameDayAs: day) } ?? false
+        }.sorted { isToday && store.bucket(of: $0) == .now && store.bucket(of: $1) != .now }
+    }
+
+    /// Where the day's tasks that have no time held yet would go: each, in order, at the start
+    /// of the first free stretch it fits in. `left` are those that fit nowhere.
+    func plan(for day: Date, now: Date = .now) -> (placed: [(task: GTask, start: Date, length: TimeInterval)], left: [GTask]) {
+        var gaps = calendar.freeGaps(on: day, now: now)
+        var placed: [(task: GTask, start: Date, length: TimeInterval)] = []
+        var left: [GTask] = []
+        for task in tasks(on: day, now: now) where calendar.block(forTask: task.id, now: now) == nil {
+            let length = blockLength(for: task)
+            if let index = gaps.firstIndex(where: { $0.duration >= length }) {
+                placed.append((task, gaps[index].start, length))
+                gaps[index] = DateInterval(start: gaps[index].start.addingTimeInterval(length), end: gaps[index].end)
+            } else {
+                left.append(task)
+            }
+        }
+        return (placed, left)
+    }
+
+    /// Plan the Day: holds time for every task `plan(for:)` found room for, one after the other.
+    func planDay(_ day: Date) {
+        let placed = plan(for: day).placed
+        Analytics.track("day_planned")
+        guard canScheduleTasks, !placed.isEmpty else { return }
+        Task {
+            for item in placed {
+                guard await hold(item.task, at: item.start, for: item.length) else { return }
+            }
+        }
     }
 
     // MARK: Morning digest
@@ -488,24 +594,37 @@ final class AppModel {
         if on { sendDigestIfDue() }
     }
 
-    /// "5 meetings today, first at 9:30" with what to check and the tasks due.
-    func digest(now: Date = .now) -> (title: String, body: String) {
+    /// "5 meetings today, first at 9:30" with what to check and the tasks due. For another
+    /// `day` (the one shown in the Today view or on the menu bar timeline): "3 meetings
+    /// tomorrow, first at 9:30", what to check that day and the tasks due that day.
+    func digest(for day: Date? = nil, now: Date = .now) -> (title: String, body: String) {
         let cal = Calendar.current
-        let today = calendar.meetings(on: now).filter { !$0.isDeclined && $0.hasGuests }
+        let day = day ?? now
+        let isToday = cal.isDate(day, inSameDayAs: now)
+        let when = isToday ? "today" : cal.isDate(day, inSameDayAs: now.addingTimeInterval(86_400)) ? "tomorrow"
+            : "on \(day.formatted(.dateTime.weekday(.wide)))"
+        // Meetings you are going to: an invitation you haven't answered is "to answer", below.
+        let today = calendar.meetings(on: day).filter { !$0.isDeclined && $0.hasGuests && !$0.isAllDay && $0.myResponse != .needsAction }
         let first = today.filter { $0.end > now }.min { $0.start < $1.start }
-        var title = today.isEmpty ? "No meetings today" : (today.count == 1 ? "1 meeting today" : "\(today.count) meetings today")
+        var title = today.isEmpty ? "No meetings \(when)" : (today.count == 1 ? "1 meeting \(when)" : "\(today.count) meetings \(when)")
         if let first {
-            title += first.start > now ? ", next at \(first.start.formatted(date: .omitted, time: .shortened))" : ", one on now"
+            let time = first.start.formatted(date: .omitted, time: .shortened)
+            title += !isToday ? ", first at \(time)" : first.start > now ? ", next at \(time)" : ", one on now"
         }
-        let issues = calendar.issues(now: now).filter { cal.isDate($0.meeting.start, inSameDayAs: now) }
+        let issues = calendar.issues(now: now).filter { cal.isDate($0.meeting.start, inSameDayAs: day) }
         var lines: [String] = []
         let unanswered = issues.filter { $0.kind == .unanswered }.count
         let rest = issues.count - unanswered
         if unanswered > 0 { lines.append(unanswered == 1 ? "1 invitation to answer" : "\(unanswered) invitations to answer") }
         if rest > 0 { lines.append(rest == 1 ? "1 other thing to check" : "\(rest) other things to check") }
-        let due = store.tasks.filter { !$0.isCompleted && $0.parent == nil && store.isDue($0) }.count
+        // Today: due or overdue. Another day: due on that day.
+        let due = store.tasks.filter { task in
+            guard !task.isCompleted, task.parent == nil else { return false }
+            if isToday { return store.isDue(task) }
+            return task.dueDate.map { cal.isDate($0, inSameDayAs: day) } ?? false
+        }.count
         if due > 0 { lines.append(due == 1 ? "1 task due" : "\(due) tasks due") }
-        let hours = today.reduce(0) { $0 + $1.duration } / 3600
+        let hours = Meeting.occupied(today) / 3600   // overlapping meetings count once
         if !today.isEmpty { lines.insert("\(hours.formatted(.number.precision(.fractionLength(0...1))))h in meetings", at: 0) }
         return (title, lines.isEmpty ? "Nothing to check and no tasks due." : lines.joined(separator: " · "))
     }
@@ -681,20 +800,29 @@ final class AppModel {
             store.errorMessage = "No free slot of \(DurationFormat.short(length)) in the coming days."
             return
         }
-        Task {
-            do {
-                // Voilà can read the calendar but not yet change it: ask Google for that first.
-                if !isDemo, !auth.hasReplyAccess {
-                    try await auth.signIn()
-                    didSignIn()
-                    guard auth.hasReplyAccess else {
-                        store.errorMessage = "Voilà wasn't given the permission to add events to your calendar."
-                        return
-                    }
+        Task { await hold(task, at: start, for: length) }
+    }
+
+    /// Puts the block on the calendar; false when it could not be done.
+    @discardableResult
+    private func hold(_ task: GTask, at start: Date, for length: TimeInterval) async -> Bool {
+        do {
+            // Voilà can read the calendar but not yet change it: ask Google for that first.
+            if !isDemo, !auth.hasReplyAccess {
+                try await auth.signIn()
+                didSignIn()
+                guard auth.hasReplyAccess else {
+                    store.errorMessage = "Voilà wasn't given the permission to add events to your calendar."
+                    return false
                 }
-                try await calendar.schedule(taskID: taskID, title: task.displayTitle, start: start, duration: length)
-            } catch is CancellationError {
-            } catch { store.errorMessage = error.localizedDescription }
+            }
+            try await calendar.schedule(taskID: task.id, title: task.displayTitle, start: start, duration: length)
+            return true
+        } catch is CancellationError {
+            return false
+        } catch {
+            store.errorMessage = error.localizedDescription
+            return false
         }
     }
 

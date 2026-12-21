@@ -304,6 +304,17 @@ struct Meeting: Identifiable, Hashable {
     /// Distinguishes a rescheduled meeting from its earlier slot.
     var occurrenceKey: String { "\(id)@\(Int(start.timeIntervalSince1970))" }
     var duration: TimeInterval { end.timeIntervalSince(start) }
+
+    /// The time these meetings take of a day: where two overlap, that time counts once.
+    static func occupied(_ meetings: [Meeting]) -> TimeInterval {
+        var total: TimeInterval = 0
+        var until = Date.distantPast
+        for meeting in meetings.sorted(by: { $0.start < $1.start }) where meeting.end > until {
+            total += meeting.end.timeIntervalSince(max(meeting.start, until))
+            until = meeting.end
+        }
+        return total
+    }
     var isDeclined: Bool { myResponse == .declined }
     /// "Prep", "Prep: Roadmap review", "Prep – demo"… (but not "Prepare" or "Preparation").
     var isPrep: Bool {

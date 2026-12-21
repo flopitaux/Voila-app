@@ -835,6 +835,19 @@ final class CalendarStore {
         return slots
     }
 
+    /// The open stretches of one day's working hours, a quarter of an hour or more, in time
+    /// order; today, only what is still ahead. Busy as `freeSlots` reads it.
+    func freeGaps(on day: Date, now: Date = .now, minimum: TimeInterval = 15 * 60) -> [DateInterval] {
+        guard let hours = focus.hours(on: day) else { return [] }
+        let earliest = Date(timeIntervalSince1970: (now.timeIntervalSince1970 / 900).rounded(.up) * 900)
+        let busy = meetings.filter { !$0.isDeclined && !$0.isFree && !$0.isFocusBlock || $0.taskID != nil }
+            .map { DateInterval(start: $0.start, end: $0.end) }
+        return FocusPlanner.subtract(busy, from: [hours]).compactMap { gap -> DateInterval? in
+            let start = max(gap.start, earliest)
+            return gap.end.timeIntervalSince(start) >= minimum ? DateInterval(start: start, end: gap.end) : nil
+        }.sorted { $0.start < $1.start }
+    }
+
     struct ScheduleError: LocalizedError {
         var errorDescription: String? { "Voilà needs the permission to add events to your calendar." }
     }

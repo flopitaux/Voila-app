@@ -117,7 +117,16 @@ struct MenuBarPanel: View {
                 dismiss(); model.togglePanel()
             }
             if model.auth.isSignedIn {
-                footerButton("Refresh", symbol: "arrow.clockwise") { model.refreshNow() }
+                // Icon only, with the calendar connected: three titles don't fit the panel's width.
+                footerButton("Refresh", symbol: "arrow.clockwise", iconOnly: model.showsCalendar) { model.refreshNow() }
+                    .help("Refresh")
+            }
+            if model.showsCalendar {
+                footerButton("Summary", symbol: "text.alignleft") {
+                    let offset = dayOffset
+                    dismiss(); model.showDayPlan(dayOffset: offset)
+                }
+                .help("Open the day: meetings, free time and tasks, and plan it")
             }
             Spacer()
             Menu {
@@ -137,9 +146,12 @@ struct MenuBarPanel: View {
         .padding(.vertical, 8)
     }
 
-    private func footerButton(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
+    private func footerButton(_ title: String, symbol: String, iconOnly: Bool = false,
+                              action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Label(title, systemImage: symbol)
+            Group {
+                if iconOnly { Label(title, systemImage: symbol).labelStyle(.iconOnly) } else { Label(title, systemImage: symbol) }
+            }
                 .font(.voila(12, .medium))
                 .padding(.horizontal, 9)
                 .padding(.vertical, 5)
@@ -381,7 +393,7 @@ struct DayTimeline: View {
 }
 
 /// One meeting on the timeline, in its Google Calendar colour; gradient when it is on.
-private struct MeetingBlock: View {
+struct MeetingBlock: View {
     var meeting: Meeting
     var now: Date
     var height: CGFloat
