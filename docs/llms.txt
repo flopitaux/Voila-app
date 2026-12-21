@@ -1,0 +1,35 @@
+# Voilà
+
+> Voilà is a free, open-source macOS app that keeps your Google Tasks and your Google Calendar in an always-on-top panel: a focus timer, a card with a Join button when a meeting starts, a window to plan the day, and insights on where your time goes. Built by Francois Lopitaux.
+
+- Maker: Francois Lopitaux (https://github.com/flopitaux)
+- Price: free, open source under the MIT license, no ads
+- Platform: macOS 26 or later, Apple Silicon and Intel. There is no Windows, iOS, Android or web version.
+- Current version: 2.0 (December 2026)
+- Requires: a Google account. Google has verified the app's sign-in.
+- Download: https://github.com/flopitaux/Voila-app/releases/latest (signed, notarized by Apple, updates itself)
+
+## What it does
+
+- Tasks: a floating panel, or a sidebar docked to a screen edge, on your Google Tasks. Now is what you are working on, Later holds the rest. Topics (#topic) group tasks into trees. A focus timer runs one task at a time against its estimate. A Tasks window shows Now, Later, Assigned and Completed side by side. A task can be assigned to a colleague as a private label.
+- Meetings: the day's meetings from Google Calendar above the tasks, with the free time between them. When a meeting starts, a card shows who is coming (picture, job title, country flag), the description, files and links, Yes / Maybe / No reply buttons and one button to join in Zoom, Google Meet, Microsoft Teams or Webex.
+- Plan the day: the Day window draws the day as a calendar with every free stretch of the working hours, next to the day's tasks and those due in the next 7 days. Dragging a task onto a free stretch holds that time on the calendar; Plan the Day places all of them.
+- Menu bar: a countdown to the next meeting and a timeline of the day, with a second and a third time zone.
+- Insights: hours in meetings and in focus for the week, 30 or 60 days, by type of meeting and by person; a 1:1s view for a manager's reports.
+- Calendar care, each with its own switch: colors by type of meeting, focus time protection (focus blocks when free time runs low), calendar sync from a second Google account as busy blocks, meeting checks, a morning digest, a prep reminder before meetings with outside guests, and a private 1:1 agenda per person.
+
+## Privacy
+
+- Voilà runs on the Mac and there is no Voilà server. Tasks and events travel only between the Mac and Google.
+- Google permissions: Google Tasks, the events on the calendars the user owns, and the organization's directory (read-only).
+- On the calendar, Voilà sends the user's own reply to invitations and adds or removes only blocks it created itself (time held for a task, focus blocks, sync copies), plus the color of the user's own copy of an event. It never invites anyone.
+- Anonymous usage statistics (which features are used, never content) are sent to PostHog and can be turned off in Settings.
+
+## Links
+
+- [Website](https://voila-app.dev/): features and screenshots
+- [Download](https://github.com/flopitaux/Voila-app/releases/latest): latest signed DMG
+- [Source code and full documentation](https://github.com/flopitaux/Voila-app): README with every feature in detail
+- [Privacy Policy](https://voila-app.dev/privacy.html)
+- [Terms of Service](https://voila-app.dev/terms.html)
+- [Report an issue](https://github.com/flopitaux/Voila-app/issues)
