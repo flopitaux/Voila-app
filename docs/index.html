@@ -10,6 +10,7 @@
   <meta property="og:image" content="https://voila-app.dev/screenshot-day.png">
   <meta property="og:url" content="https://voila-app.dev/">
   <link rel="icon" href="favicon.png">
+  <meta name="theme-color" content="#14265C">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -17,7 +18,7 @@
     <header class="site">
       <a class="brand" href="./"><img src="logo-256.png" alt="">Voilà</a>
       <nav>
-        <a href="#tasks">Features</a>
+        <a href="#features">Features</a>
         <a href="https://github.com/flopitaux/Voila-app">GitHub</a>
         <a href="privacy.html">Privacy</a>
         <a href="terms.html">Terms</a>
@@ -36,25 +37,28 @@
       </div>
       <p class="meta">Free &amp; <a href="https://github.com/flopitaux/Voila-app">open source</a> (MIT) · macOS 26 or later · Apple Silicon &amp; Intel</p>
       <div class="stage">
-        <img src="screenshot-day.png" width="1800" height="1226" alt="The Day window: four figures for the day, the day drawn as a calendar with meetings, held task blocks and free stretches, and the lists Tasks, Coming Up and To Check">
+        <picture>
+          <source media="(max-width: 560px)" srcset="screenshot-panel.png" width="426" height="727">
+          <img decoding="async" src="screenshot-day.png" srcset="screenshot-day-1000.png 1000w, screenshot-day.png 1800w" sizes="(max-width: 900px) 92vw, 1000px" width="1800" height="1226" alt="The Day window: four figures for the day, the day drawn as a calendar with meetings, held task blocks and free stretches, and the lists Tasks, Coming Up and To Check">
+        </picture>
       </div>
     </section>
 
-    <div class="section-title">
+    <div class="section-title" id="features">
       <h2>Your whole day in one calm place</h2>
       <p>What you are working on, who you are meeting next, and the time you have left for the rest.</p>
-      <div class="chips">
-        <a class="blue" href="#tasks">Tasks</a>
-        <a class="peach" href="#meetings">Meetings</a>
-        <a class="green" href="#plan">Plan the day</a>
-        <a class="violet" href="#menubar">Menu bar</a>
-        <a class="yellow" href="#insights">Insights</a>
-        <a href="#calendar">Calendar care</a>
+      <div class="tabs" role="tablist" aria-label="Features">
+        <button class="blue" role="tab" id="tab-tasks" aria-controls="tasks" aria-selected="true">Tasks</button>
+        <button class="peach" role="tab" id="tab-meetings" aria-controls="meetings" aria-selected="false" tabindex="-1">Meetings</button>
+        <button class="green" role="tab" id="tab-plan" aria-controls="plan" aria-selected="false" tabindex="-1">Plan the day</button>
+        <button class="violet" role="tab" id="tab-menubar" aria-controls="menubar" aria-selected="false" tabindex="-1">Menu bar</button>
+        <button class="blue" role="tab" id="tab-board" aria-controls="board" aria-selected="false" tabindex="-1">Tasks window</button>
+        <button class="yellow" role="tab" id="tab-insights" aria-controls="insights" aria-selected="false" tabindex="-1">Insights</button>
       </div>
     </div>
 
     <div class="panels">
-      <section class="panel blue" id="tasks">
+      <section class="panel blue" id="tasks" role="tabpanel" aria-labelledby="tab-tasks">
         <div class="text">
           <span class="label">Tasks</span>
           <h2>One panel for <em>what you do now</em></h2>
@@ -67,11 +71,11 @@
           </ul>
         </div>
         <div class="tile phone">
-          <img src="screenshot-panel.png" width="426" height="727" alt="The Voilà panel: the task in focus with its timer, the next meetings of the day with the free time between them, and the Now list of tasks grouped by topic">
+          <img loading="lazy" decoding="async" src="screenshot-panel.png" width="426" height="727" alt="The Voilà panel: the task in focus with its timer, the next meetings of the day with the free time between them, and the Now list of tasks grouped by topic">
         </div>
       </section>
 
-      <section class="panel peach" id="meetings">
+      <section class="panel peach" id="meetings" role="tabpanel" aria-labelledby="tab-meetings">
         <div class="text">
           <span class="label">Meetings</span>
           <h2>A card <em>when the meeting starts</em></h2>
@@ -84,11 +88,11 @@
           </ul>
         </div>
         <div class="tile flat">
-          <img src="screenshot-card.png" width="1500" height="1307" alt="The meeting card: guests grouped by reply with titles and flags, the description, chips for attached documents and links, the Going? buttons and a Join Zoom button">
+          <img loading="lazy" decoding="async" src="screenshot-card.png" srcset="screenshot-card-1000.png 1000w, screenshot-card.png 1500w" sizes="(max-width: 900px) 92vw, 1000px" width="1500" height="1307" alt="The meeting card: guests grouped by reply with titles and flags, the description, chips for attached documents and links, the Going? buttons and a Join Zoom button">
         </div>
       </section>
 
-      <section class="panel green wide" id="plan">
+      <section class="panel green wide" id="plan" role="tabpanel" aria-labelledby="tab-plan">
         <div class="text">
           <span class="label">Plan</span>
           <h2>Give every task <em>a place in the day</em></h2>
@@ -96,13 +100,13 @@
           <p>Across the top: how many meetings, the time they take, the free time left, and whether your tasks fit in it.</p>
         </div>
         <div class="tile">
-          <img src="screenshot-plan.png" width="1800" height="1226" alt="The Day window on tomorrow: the meetings of the day, every free stretch as a dashed block, the task to place and the Plan the Day button">
+          <img loading="lazy" decoding="async" src="screenshot-plan.png" srcset="screenshot-plan-1000.png 1000w, screenshot-plan.png 1800w" sizes="(max-width: 900px) 92vw, 1000px" width="1800" height="1226" alt="The Day window on tomorrow: the meetings of the day, every free stretch as a dashed block, the task to place and the Plan the Day button">
         </div>
       </section>
 
-      <section class="panel violet" id="menubar">
+      <section class="panel violet" id="menubar" role="tabpanel" aria-labelledby="tab-menubar">
         <div class="tile phone">
-          <img src="screenshot-timeline.png" width="340" height="612" alt="The menu bar timeline: the hours of the day with one block per meeting and a line for now">
+          <img loading="lazy" decoding="async" src="screenshot-timeline.png" width="340" height="612" alt="The menu bar timeline: the hours of the day with one block per meeting and a line for now">
         </div>
         <div class="text">
           <span class="label">Menu bar</span>
@@ -116,25 +120,25 @@
         </div>
       </section>
 
-      <section class="panel blue wide" id="board">
+      <section class="panel blue wide" id="board" role="tabpanel" aria-labelledby="tab-board">
         <div class="text">
           <span class="label">Tasks window</span>
           <h2>Room for <em>everything on your list</em></h2>
           <p>Now, Later and Assigned side by side, with search, a topic filter and a <strong>+</strong> on each column. Click a card to edit everything about a task in one place. Assign a task to a colleague as a private label, and find it again on the card of your next 1:1.</p>
         </div>
         <div class="tile">
-          <img src="screenshot-tasks.png" width="1800" height="1226" alt="The Tasks window: three columns, Now, Later and Assigned, with tasks grouped by topic">
+          <img loading="lazy" decoding="async" src="screenshot-tasks.png" srcset="screenshot-tasks-1000.png 1000w, screenshot-tasks.png 1800w" sizes="(max-width: 900px) 92vw, 1000px" width="1800" height="1226" alt="The Tasks window: three columns, Now, Later and Assigned, with tasks grouped by topic">
         </div>
       </section>
 
-      <section class="panel yellow wide" id="insights">
+      <section class="panel yellow wide" id="insights" role="tabpanel" aria-labelledby="tab-insights">
         <div class="text">
           <span class="label">Insights</span>
           <h2>See <em>where your time goes</em></h2>
           <p>Insights adds up the week, the last 30 days or the last 60: hours in meetings and in focus, against the period before, split by type of meeting and by person. The 1:1s view lists your reports and theirs with the last and the next 1:1 of each, and flags a direct report you haven't met in three weeks.</p>
         </div>
         <div class="tile">
-          <img src="screenshot-insights.png" width="1800" height="1226" alt="The Insights window: time in meetings and focus this week, time by type of meeting and time by person">
+          <img loading="lazy" decoding="async" src="screenshot-insights.png" srcset="screenshot-insights-1000.png 1000w, screenshot-insights.png 1800w" sizes="(max-width: 900px) 92vw, 1000px" width="1800" height="1226" alt="The Insights window: time in meetings and focus this week, time by type of meeting and time by person">
         </div>
       </section>
     </div>
@@ -198,5 +202,45 @@
       <span><a href="https://github.com/flopitaux/Voila-app">GitHub</a> · <a href="privacy.html">Privacy Policy</a> · <a href="terms.html">Terms of Service</a></span>
     </footer>
   </div>
+  <script>
+    // Feature tabs: one panel at a time. Without JavaScript every panel stays visible.
+    (function () {
+      var tabs = Array.prototype.slice.call(document.querySelectorAll('.tabs [role="tab"]'));
+      if (!tabs.length) return;
+      document.documentElement.classList.add('tabbed');
+      function show(tab, focus) {
+        tabs.forEach(function (t) {
+          var on = t === tab;
+          t.setAttribute('aria-selected', on ? 'true' : 'false');
+          t.tabIndex = on ? 0 : -1;
+          document.getElementById(t.getAttribute('aria-controls')).hidden = !on;
+        });
+        if (focus) tab.focus();
+        // On a phone the tabs are one row to swipe: bring the chosen one to the middle.
+        var row = tab.parentNode;
+        row.scrollLeft = tab.offsetLeft - row.offsetLeft - (row.clientWidth - tab.offsetWidth) / 2;
+      }
+      function fromHash() {
+        var id = location.hash.slice(1);
+        var tab = tabs.filter(function (t) { return t.getAttribute('aria-controls') === id; })[0];
+        if (tab) { show(tab); document.getElementById('features').scrollIntoView(); }
+        return !!tab;
+      }
+      tabs.forEach(function (tab, i) {
+        tab.addEventListener('click', function () {
+          show(tab);
+          history.replaceState(null, '', '#' + tab.getAttribute('aria-controls'));
+        });
+        tab.addEventListener('keydown', function (e) {
+          var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+          if (!step) return;
+          e.preventDefault();
+          show(tabs[(i + step + tabs.length) % tabs.length], true);
+        });
+      });
+      if (!fromHash()) show(tabs[0]);
+      window.addEventListener('hashchange', fromHash);
+    })();
+  </script>
 </body>
 </html>
