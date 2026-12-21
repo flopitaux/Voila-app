@@ -9,6 +9,7 @@
   <link rel="canonical" href="https://voila-app.dev/privacy.html">
   <link rel="icon" href="favicon.png">
   <link rel="stylesheet" href="style.css">
+  <script src="analytics.js" defer></script>
 </head>
 <body>
   <div class="wrap">
@@ -75,6 +76,8 @@
         <li><strong>Update checks.</strong> Voilà checks for new versions by downloading a public file from its website (hosted by GitHub Pages) and downloads updates from GitHub. These requests contain no Google data and nothing about your tasks, calendar or account; like any web request, they reveal your IP address to GitHub. You can turn off automatic checks in the ⋯ menu.</li>
         <li><strong>Anonymous usage statistics.</strong> To learn which features are used, Voilà sends usage events to PostHog (PostHog Inc., servers in the United States). An event is a name such as “task completed” or “Insights opened”, a few yes/no or numeric details (for example whether a task had an estimate, or which options are switched on), the app version, the macOS version and a random identifier created on your Mac. Events never contain Google user data: no task or meeting title, note, name, email address, link, calendar content or account identifier. The random identifier is not linked to your Google account. Like any web request, sending them reveals your IP address to PostHog; the app asks PostHog not to derive a location from it and no profile of you is created. You can turn this off at any time in Settings → General → Privacy (“Share anonymous usage statistics”); turning it off stops sending and deletes the identifier from your Mac.</li>
       </ul>
+
+      <p><strong>This website.</strong> The voila-app.dev website is separate from the app and never sees your Google data. To learn how the site is used, its pages send page views and clicks to PostHog (PostHog Inc., servers in the United States): the page address, the referring site, the browser and screen size, and an approximate location (country and city) that PostHog derives from the IP address. The site sets no cookies and stores nothing in your browser, so visits are not linked from one page load to the next, no profile of you is created and nothing is recorded of your screen. Nothing is sent when your browser's “Do Not Track” setting is on.</p>
 
       <h2>5. Google API Services User Data Policy</h2>
       <p>Voilà's use and transfer to any other app of information received from Google APIs will adhere to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
