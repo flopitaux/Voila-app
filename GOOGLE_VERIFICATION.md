@@ -19,7 +19,7 @@ Voilà asks for three scopes. None is on Google's restricted list (Gmail, Drive,
 | Console Data Access page | Done: scopes, justification and video link saved |
 | Scope justifications | Done: the short text in 4 is in the Console |
 | Demo video | Done: `https://youtu.be/4whQRKyurTE` (Unlisted; keep it online until the review ends) |
-| **Data access verification** | **Submitted on 2026-12-18, under review.** Reviewer emails go to the contact address in the Console's Branding page; answer them quickly. Do not change the publishing status or user type during the review |
+| **Data access verification** | **Approved: Google's email arrived on 2026-12-20** (submitted on 2026-12-18) for `tasks`, `calendar.events.owned` and `directory.readonly`. A new scope, or any change to the consent screen configuration, needs a new verification request |
 
 ## 2. Domain
 
