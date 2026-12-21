@@ -6,6 +6,45 @@
     <description>Voilà updates</description>
     <language>en</language>
     <item>
+      <title>Version 2.0</title>
+      <pubDate>Mon, 21 Dec 2026 04:22:30 GMT</pubDate>
+      <sparkle:version>16</sparkle:version>
+      <sparkle:shortVersionString>2.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[<p>Signed with Developer ID and notarized by Apple: open the DMG and drag <strong>Voilà</strong> to <strong>Applications</strong>. Requires macOS 26 or later (Apple Silicon or Intel).</p>
+<h2>Plan your day</h2>
+<ul>
+<li><strong>Day window</strong>: the day as a calendar with every free stretch of your working hours, next to the day's tasks, the tasks due in the next 7 days and what to check. Open it from the date in the Today view or <strong>Summary</strong> under the menu bar timeline.</li>
+<li><strong>Hold time for a task</strong>: drag a task onto a free stretch and a block lands on your calendar. <strong>Plan the Day</strong> places every task of the day.</li>
+<li>Day, Tasks and Insights share one window, with a toggle in the title bar.</li>
+</ul>
+<h2>Calendar</h2>
+<ul>
+<li><strong>Colors by type</strong> (1:1, team, external, focus, travel, break), also set in Google Calendar.</li>
+<li><strong>Focus time protection</strong>: focus blocks hold what is left when free time runs low.</li>
+<li><strong>Calendar Sync</strong>: a second Google account's events appear on your calendar as busy blocks.</li>
+<li><strong>Meeting checks</strong>, <strong>morning digest</strong> and a <strong>prep reminder</strong> before meetings with outside guests.</li>
+<li><strong>Insights</strong>: time in meetings by type and by person, and your 1:1s.</li>
+<li>Meeting card: people with job titles and country flags, clickable profiles with local time and organization, file and link chips, previous / next, and a <strong>1:1 agenda</strong>.</li>
+<li>Second and third time zones with flags; the app follows time zone and clock changes.</li>
+</ul>
+<h2>Tasks</h2>
+<ul>
+<li><strong>Tasks window</strong> with Now, Later, Assigned and Completed, and a + per column.</li>
+<li><strong>Assign a task</strong> to someone (a private label) and a new task editor.</li>
+<li>Option to hide tasks and keep only the calendar.</li>
+</ul>
+<h2>App</h2>
+<ul>
+<li>Settings window with General, Meetings, Colors, Focus, Sync and Checks.</li>
+<li>New navy icon and all-blue palette.</li>
+<li>Anonymous usage statistics (which features are used, never their content), with a switch in Settings ▸ General ▸ Privacy.</li>
+<li>Google has verified Voilà's sign-in: no more "unverified app" warning.</li>
+</ul>
+<p>See the <a href="https://github.com/flopitaux/Voila-app/commits/v2.0">commit history</a> for all changes.</p>]]></description>
+      <enclosure url="https://github.com/flopitaux/Voila-app/releases/download/v2.0/Voila-2.0.dmg" type="application/octet-stream" sparkle:edSignature="rtYwpiesjswe31AfRSa6pZSpz/LoYjFUgVncbs4A1QeD8Yqdc4qmDx0Ek0+6LipjHAQHPs3ExWxllYmClSKlBA==" length="10209190"/>
+    </item>
+    <item>
       <title>Version 1.9</title>
       <pubDate>Sun, 06 Dec 2026 01:30:05 GMT</pubDate>
       <sparkle:version>13</sparkle:version>
