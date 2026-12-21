@@ -94,10 +94,23 @@ enum Analytics {
             if items.count < 200 { items.append(item) }   // offline for long: keep the first ones
             return items.count
         }
-        if waiting >= 20 || prints { flush() }
+        if waiting >= 20 || prints { flush(); return }
+        // Sent a few seconds later, so several events in a row go together and little is lost on quit.
+        let alreadyPlanned = planned.withLock { planned -> Bool in
+            defer { planned = true }
+            return planned
+        }
+        if !alreadyPlanned {
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 5) {
+                planned.withLock { $0 = false }
+                flush()
+            }
+        }
     }
+    private static let planned = OSAllocatedUnfairLock(initialState: false)
+    private static let log = Logger(subsystem: "com.lopitaux.Voila", category: "analytics")
 
-    /// Sends what is waiting. Called every minute, and when the app quits.
+    /// Sends what is waiting: five seconds after an event, every minute, and when the app quits.
     static func flush() {
         let batch = queue.withLock { items -> [[String: Any]] in
             defer { items.removeAll() }
@@ -116,7 +129,12 @@ enum Analytics {
         request.httpBody = body
         request.timeoutInterval = 15
         // Lost when offline: these are counts, not worth keeping on disk.
-        session.dataTask(with: request).resume()
+        let count = batch.count
+        session.dataTask(with: request) { _, response, error in
+            // Counts and status only, for diagnosis: log show --predicate 'category == "analytics"'
+            if let error { log.notice("send failed: \(error.localizedDescription, privacy: .public)") }
+            else { log.notice("sent \(count) events, HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)") }
+        }.resume()
     }
 
     /// No cookies, no cache, nothing kept between requests.
