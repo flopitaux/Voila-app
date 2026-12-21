@@ -433,7 +433,7 @@ final class AppModel {
             // The window is kept when closed, so its fields never "disappear": end any editing
             // on the way out, which is what saves a text field.
             NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { note in
-                MainActor.assumeIsolated { (note.object as? NSWindow)?.makeFirstResponder(nil) }
+                MainActor.assumeIsolated { _ = (note.object as? NSWindow)?.makeFirstResponder(nil) }
             }
             settingsWindow = window
         }
