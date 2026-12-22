@@ -11,7 +11,7 @@
 
 ## What it does
 
-- Tasks: a floating panel, or a sidebar docked to a screen edge, on your Google Tasks. Now is what you are working on, Later holds the rest. Topics (#topic) group tasks into trees. A focus timer runs one task at a time against its estimate. A Tasks window shows Now, Later, Assigned and Completed side by side. A task can be assigned to a colleague as a private label.
+- Tasks: a floating panel, or a sidebar docked to a screen edge, on your Google Tasks. Now is what you are working on, Later holds the rest. Topics (#topic) group tasks into trees. A focus timer runs one task at a time against its estimate. A Tasks view, which opens inside the panel like the Day and Insights views and a clicked meeting, shows Now, Later, Assigned and Completed side by side. A task can be assigned to a colleague as a private label.
 - Meetings: the day's meetings from Google Calendar above the tasks, with the free time between them. When a meeting starts, a card shows who is coming (picture, job title, country flag), the description, files and links, Yes / Maybe / No reply buttons and one button to join in Zoom, Google Meet, Microsoft Teams or Webex.
 - Plan the day: the Day window draws the day as a calendar with every free stretch of the working hours, next to the day's tasks and those due in the next 7 days. Dragging a task onto a free stretch holds that time on the calendar; Plan the Day places all of them.
 - Menu bar: a countdown to the next meeting and a timeline of the day, with a second and a third time zone.
