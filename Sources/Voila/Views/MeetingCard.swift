@@ -44,6 +44,23 @@ final class MeetingCardController {
     private var shown: [Meeting] = []
     private var lastBeside: NSRect?
 
+    /// The card as part of the panel's own window (a click on an event), not a window of its own.
+    weak var drawerHost: PanelController?
+    private var inDrawer = false
+    private var lastInPanel = false
+
+    /// Whether this meeting is the one open in the panel (a second click on it closes it).
+    func isShowing(_ meeting: Meeting) -> Bool {
+        inDrawer && shown.count == 1 && shown[0].occurrenceKey == meeting.occurrenceKey
+    }
+
+    /// The panel closed its drawer by itself (it went compact, or docked).
+    func drawerClosed() {
+        guard inDrawer else { return }
+        inDrawer = false
+        autoClose?.cancel()
+    }
+
     /// The meeting before (-1) or after (+1) the one on the card.
     private func neighbor(_ step: Int) -> Meeting? {
         let all = (meetingsToStep?() ?? []).sorted { $0.start < $1.start }
@@ -60,12 +77,15 @@ final class MeetingCardController {
     /// `activate`: the user asked for the card (give it keyboard focus) rather than it popping up.
     /// `beside`: the window the card opens next to (the panel, for a meeting the user clicked);
     /// nil centers it on the screen, as for the card that announces a meeting.
-    func present(_ meetings: [Meeting], activate: Bool, beside: NSRect? = nil) {
+    /// `inPanel`: a meeting clicked in the panel opens inside the panel's own window, which
+    /// widens to make room, instead of in a window of its own.
+    func present(_ meetings: [Meeting], activate: Bool, beside: NSRect? = nil, inPanel: Bool = false) {
         guard !meetings.isEmpty else { return }
         let panel = self.panel ?? MeetingPanel()
         self.panel = panel
         shown = meetings
         lastBeside = beside
+        lastInPanel = inPanel
         let previous = neighbor(-1), next = neighbor(1)
         var card = MeetingCardView(meetings: meetings,
                                    onJoin: { [weak self] meeting in self?.onJoin?(meeting); self?.close() },
@@ -78,7 +98,24 @@ final class MeetingCardController {
         card.next = next
         card.onStep = { [weak self] meeting in
             guard let self else { return }
-            self.present([meeting], activate: true, beside: self.lastBeside)
+            self.present([meeting], activate: true, beside: self.lastBeside, inPanel: self.lastInPanel)
+        }
+        if inPanel, meetings.count == 1, let host = drawerHost, let side = host.sideForDrawer(width: 420, allowsInPlace: true) {
+            panel.orderOut(nil)
+            card.drawer = side
+            card.isDocked = host.dock != nil
+            let hosting = FirstClickHostingView(rootView: card.environment(\.directory, directory)
+                .environment(\.meetingReplies, replies))
+            hosting.sizingOptions = []   // the panel sizes it
+            hosting.safeAreaRegions = []
+            host.openDrawer(hosting, side: side, width: 420) { [weak self] in self?.drawerClosed() }
+            inDrawer = true
+            scheduleAutoClose(for: meetings)
+            return
+        }
+        if inDrawer {
+            inDrawer = false
+            drawerHost?.closeDrawer()
         }
         // The monitor you're looking at: the panel's for a click in it, else the one with the pointer.
         let mouse = NSEvent.mouseLocation
@@ -114,8 +151,11 @@ final class MeetingCardController {
         if activate { panel.makeKeyAndOrderFront(nil) } else { panel.orderFrontRegardless() }
 
         trackTitles()
+        scheduleAutoClose(for: meetings)
+    }
 
-        // A card for meetings still to end goes away by itself when the last one is over.
+    /// A card for meetings still to end goes away by itself when the last one is over.
+    private func scheduleAutoClose(for meetings: [Meeting]) {
         autoClose?.cancel()
         if let end = meetings.map(\.end).max(), end > .now {
             autoClose = Task { [weak self] in
@@ -127,6 +167,10 @@ final class MeetingCardController {
 
     func close() {
         autoClose?.cancel()
+        if inDrawer {
+            inDrawer = false
+            drawerHost?.closeDrawer()
+        }
         panel?.orderOut(nil)
     }
 
@@ -191,8 +235,46 @@ struct MeetingCardView: View {
     var previous: Meeting? = nil
     var next: Meeting? = nil
     var onStep: ((Meeting) -> Void)? = nil
+    /// Set when the card is a drawer of the panel: one narrow column that fills the drawer's
+    /// height and scrolls, instead of a card sized to its content.
+    var drawer: DrawerSide? = nil
+    /// The panel is a sidebar against the screen edge: square corners.
+    var isDocked = false
 
     private static let columnWidth: CGFloat = 460
+
+    /// Previous, next and close, in the top right corner.
+    private var controls: some View {
+        HStack(spacing: 6) {
+            if onStep != nil, previous != nil || next != nil {
+                stepButton(previous, symbol: "chevron.left", word: "Previous", key: .leftArrow)
+                stepButton(next, symbol: "chevron.right", word: "Next", key: .rightArrow)
+            }
+            MeetingDetail.closeButton(onClose)
+        }
+    }
+
+    @ViewBuilder
+    var body: some View {
+        if let drawer, let meeting = meetings.first {
+            drawerBody(meeting, side: drawer)
+        } else {
+            card
+        }
+    }
+
+    private func drawerBody(_ meeting: Meeting, side: DrawerSide) -> some View {
+        let shape = side.shape(isDocked: isDocked)
+        return MeetingDetail(source: meeting, stacked: true, isAlone: true, onJoin: { onJoin(meeting) },
+                             onOpenCalendar: { onOpenCalendar(meeting) }, onClose: onClose)
+            .id(meeting.occurrenceKey)   // another event starts at its top
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .font(.voila(14))
+            .overlay(alignment: .topTrailing) { controls.padding(12) }
+            .background(Theme.background, in: shape)
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(Theme.panelStroke, lineWidth: 1))
+    }
 
     private func stepButton(_ meeting: Meeting?, symbol: String, word: String, key: KeyEquivalent) -> some View {
         Button { if let meeting { onStep?(meeting) } } label: {
@@ -212,9 +294,9 @@ struct MeetingCardView: View {
               ?? "No \(word.lowercased()) meeting")
     }
 
-    var body: some View {
+    private var card: some View {
         let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-        Group {
+        return Group {
             if meetings.count == 1, let meeting = meetings.first {
                 MeetingDetail(source: meeting, stacked: false, onJoin: { onJoin(meeting) },
                               onOpenCalendar: { onOpenCalendar(meeting) }, onClose: onClose)
@@ -248,16 +330,7 @@ struct MeetingCardView: View {
             }
         }
         .font(.voila(14))
-        .overlay(alignment: .topTrailing) {
-            HStack(spacing: 6) {
-                if onStep != nil, previous != nil || next != nil {
-                    stepButton(previous, symbol: "chevron.left", word: "Previous", key: .leftArrow)
-                    stepButton(next, symbol: "chevron.right", word: "Next", key: .rightArrow)
-                }
-                MeetingDetail.closeButton(onClose)
-            }
-            .padding(meetings.count == 1 ? 14 : 12)
-        }
+        .overlay(alignment: .topTrailing) { controls.padding(meetings.count == 1 ? 14 : 12) }
         .background(WindowDragArea())   // drag the card anywhere by its empty areas
         .background(Theme.background, in: shape)
         .clipShape(shape)
@@ -278,6 +351,8 @@ private struct MeetingDetail: View {
         return meeting
     }
     var stacked: Bool
+    /// Stacked for lack of width (the drawer), not because other meetings share the card.
+    var isAlone = false
     var onJoin: () -> Void
     var onOpenCalendar: () -> Void
     var onClose: () -> Void
@@ -309,7 +384,36 @@ private struct MeetingDetail: View {
     /// The invite's description and your prep notes both exist: show them as two tabs.
     private var hasTabs: Bool { !meeting.topics.isEmpty && !meeting.prepNotes.isEmpty }
 
+    @ViewBuilder
     var body: some View {
+        if isAlone { drawerLayout } else { cardLayout }
+    }
+
+    /// In the panel's drawer: everything scrolls together, the reply and Join stay at the bottom.
+    private var drawerLayout: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    header
+                    people
+                    if hasTopics { topics }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 22)
+                .padding(.top, 54)      // under the previous, next and close buttons
+                .padding(.bottom, 18)
+            }
+            Divider().opacity(0.6)
+            VStack(alignment: .leading, spacing: 12) {
+                if replies != nil, source.canReply { replyRow }
+                buttons
+            }
+            .padding(.horizontal, 22)
+            .padding(.vertical, 16)
+        }
+    }
+
+    private var cardLayout: some View {
         VStack(alignment: .leading, spacing: stacked ? 18 : 30) {
             header
             // On its own: people beside topics. Sharing the card: one narrow column each.
@@ -434,11 +538,15 @@ private struct MeetingDetail: View {
                 Text("No guests on this event.").foregroundStyle(Theme.soft)
             } else {
                 // As tall as the guest list when the screen has room; otherwise it scrolls.
-                ViewThatFits(in: .vertical) {
-                    peopleBoxes
-                    ScrollView { peopleBoxes }
+                if isAlone {
+                    VStack(alignment: .leading, spacing: 0) { peopleBoxes }   // the drawer scrolls as a whole
+                } else {
+                    ViewThatFits(in: .vertical) {
+                        peopleBoxes
+                        ScrollView { peopleBoxes }
+                    }
+                    .frame(maxHeight: peopleHeightLimit, alignment: .top)
                 }
-                .frame(maxHeight: peopleHeightLimit, alignment: .top)
             }
         }
     }
@@ -613,7 +721,16 @@ private struct MeetingDetail: View {
         }
     }
 
+    @ViewBuilder
     private func notes(_ text: String) -> some View {
+        if isAlone {
+            TopicsText(text: text).frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            scrollingNotes(text)
+        }
+    }
+
+    private func scrollingNotes(_ text: String) -> some View {
         ScrollView {
             TopicsText(text: text)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -778,7 +895,7 @@ private struct MeetingDetail: View {
                         .shadow(color: Theme.tint2.opacity(0.35), radius: 8, y: 3)
                         .contentShape(Capsule())
                 }
-                .keyboardShortcut(stacked || declining ? nil : .defaultAction)   // Return joins only when there is no choice
+                .keyboardShortcut((stacked && !isAlone) || declining ? nil : .defaultAction)   // Return joins only when there is no choice
                 .help("Opens \(link.url.host() ?? link.url.absoluteString)")
             } else if meeting.calendarURL != nil {
                 Button(action: onOpenCalendar) {

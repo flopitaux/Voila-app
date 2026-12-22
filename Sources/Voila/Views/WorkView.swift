@@ -23,6 +23,50 @@ struct WorkView: View {
     }
 }
 
+/// The same views as part of the panel's window: the toggle and a close button on top, where
+/// the separate window has its title bar.
+struct WorkDrawer: View {
+    @Environment(AppModel.self) private var model
+    var side: DrawerSide
+    var isDocked: Bool
+
+    var body: some View {
+        let shape = side.shape(isDocked: isDocked)
+        VStack(spacing: 0) {
+            ZStack {
+                if model.workTabs.count > 1 {
+                    WorkTabPicker()
+                } else {
+                    Text("Your Day").font(.voila(14, .semibold))
+                }
+                HStack {
+                    Spacer()
+                    Button { model.closeWorkDrawer() } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(Theme.soft)
+                            .frame(width: 28, height: 28)
+                            .background(.primary.opacity(0.08), in: Circle())
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .pointerStyle(.link)
+                    .keyboardShortcut(.cancelAction)
+                    .help("Close")
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 52)
+            .background(WindowDragArea())
+            Rectangle().fill(Theme.cardStroke).frame(height: 1)
+            WorkView()
+        }
+        .background(Theme.background, in: shape)
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(Theme.panelStroke, lineWidth: 1))
+    }
+}
+
 /// Day | Tasks | Insights. With only the Day tab (calendar-only mode, no calendar) there is
 /// nothing to switch to, so no toggle.
 struct WorkTabPicker: View {

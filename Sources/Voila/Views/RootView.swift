@@ -5,7 +5,12 @@ struct RootView: View {
 
     var body: some View {
         // Docked as a sidebar, the panel is flush with the screen edge: square corners.
-        let shape = RoundedRectangle(cornerRadius: model.dockEdge == nil ? Theme.panelRadius : 0, style: .continuous)
+        // Beside an open event, the edge they share is straight: one window, one outline.
+        let radius: CGFloat = model.dockEdge == nil ? Theme.panelRadius : 0
+        let leading = model.drawerSide == .left ? 0 : radius
+        let trailing = model.drawerSide == .right ? 0 : radius
+        let shape = UnevenRoundedRectangle(topLeadingRadius: leading, bottomLeadingRadius: leading,
+                                           bottomTrailingRadius: trailing, topTrailingRadius: trailing, style: .continuous)
         ZStack {
             if !model.showsTasks {
                 OnboardingView()

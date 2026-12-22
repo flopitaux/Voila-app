@@ -5,7 +5,7 @@
 - Maker: Francois Lopitaux (https://github.com/flopitaux). Contact: LinkedIn, https://www.linkedin.com/in/flopitaux
 - Price: free, open source under the MIT license, no ads
 - Platform: macOS 26 or later, Apple Silicon and Intel. There is no Windows, iOS, Android or web version.
-- Current version: 2.0.1 (December 2026)
+- Current version: 2.1.0 (December 2026)
 - Requires: a Google account. Google has verified the app's sign-in.
 - Download: https://github.com/flopitaux/Voila-app/releases/latest (signed, notarized by Apple, updates itself)
 

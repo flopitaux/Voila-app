@@ -54,6 +54,8 @@ final class AppModel {
     private(set) var sidebarAutoHides = UserDefaults.standard.bool(forKey: "sidebarAutoHides")
     /// Leading space reserved for the standard close/minimize/zoom buttons.
     private(set) var trafficLightsInset: CGFloat = 78
+    /// An event's details are open in the panel's window, on this side of the list.
+    private(set) var drawerSide: DrawerSide?
     private(set) var launchAtLogin = SMAppService.mainApp.status == .enabled
     /// Off = no Dock icon / ⌘-Tab entry; Voilà stays reachable from the menu bar icon.
     private(set) var showInDock = !UserDefaults.standard.bool(forKey: "hideDockIcon")
@@ -84,6 +86,8 @@ final class AppModel {
     /// The day the Day tab shows, in days from today.
     var dayPlanOffset = 0
     @ObservationIgnored private var tasksWindow: NSWindow?
+    /// The Day, Tasks and Insights views are open inside the panel's window.
+    private(set) var isWorkDrawerOpen = false
 
     /// Ticks every 15 s so the menu bar can show the running task's minutes.
     private(set) var clock = Date()
@@ -194,6 +198,12 @@ final class AppModel {
         let controller = PanelController(rootView: RootView().environment(self), compact: isCompact)
         panel = controller
         controller.onVisibilityChange = { [weak self] visible in self?.isPanelVisible = visible }
+        meetingCard.drawerHost = controller
+        controller.onDrawerChange = { [weak self, weak controller] side in
+            guard let self, let controller else { return }
+            self.drawerSide = side
+            self.trafficLightsInset = controller.trafficLightsInset
+        }
         trafficLightsInset = controller.trafficLightsInset
         controller.autoHides = sidebarAutoHides
         if dockEdge != nil {
@@ -213,7 +223,7 @@ final class AppModel {
             DispatchQueue.main.asyncAfter(deadline: .now() + (side ? 1 : 0)) { [weak self] in
                 guard let self else { return }
                 self.meetingCard.present(self.calendar.meetings.filter { ids.contains($0.id) }, activate: false,
-                                         beside: side ? self.panel?.panel.frame : nil)
+                                         beside: side ? self.panel?.panel.frame : nil, inPanel: side)
             }
             // VOILA_DEMO_PERSON=chloe.martin@acme.com opens that person's profile in a window.
             if let email = ProcessInfo.processInfo.environment["VOILA_DEMO_PERSON"] {
@@ -481,6 +491,7 @@ final class AppModel {
     /// The toggle in the window's title bar.
     func setWorkTab(_ tab: WorkTab) {
         workTab = workTabs.contains(tab) ? tab : .day
+        if isWorkDrawerOpen { return }   // one size for the three views: the drawer just shows the other one
         guard let window = tasksWindow else { return }
         window.title = workTab == .day ? "Your Day" : workTab.rawValue
         // The Tasks columns need more width than the day: the window grows to it, from its top left corner.
@@ -498,7 +509,35 @@ final class AppModel {
         }
     }
 
+    /// Puts the Day, Tasks or Insights view inside the panel's window, which widens for it.
+    /// False when the panel can't carry it (hidden, or the compact pill).
+    @discardableResult
+    private func openWorkDrawer() -> Bool {
+        // One size for the three views, so the window doesn't change when switching between them.
+        let width: CGFloat = 980, height: CGFloat = 720
+        guard let controller = panel, let side = controller.sideForDrawer(width: width, allowsInPlace: false) else { return false }
+        let view = NSHostingView(rootView: WorkDrawer(side: side, isDocked: dockEdge != nil).environment(self).font(.voila(13)))
+        view.sizingOptions = []   // the panel sizes it
+        view.safeAreaRegions = []
+        controller.openDrawer(view, side: side, width: width, minHeight: height) { [weak self] in self?.isWorkDrawerOpen = false }
+        isWorkDrawerOpen = true
+        return true
+    }
+
+    func closeWorkDrawer() {
+        if isWorkDrawerOpen { panel?.closeDrawer() }
+    }
+
     private func showWork(_ tab: WorkTab) {
+        // Part of the panel when it is on screen; a window of its own otherwise.
+        isWorkDrawerOpen = false
+        workTab = workTabs.contains(tab) ? tab : .day
+        if openWorkDrawer() {
+            tasksWindow?.orderOut(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            panel?.panel.makeKeyAndOrderFront(nil)
+            return
+        }
         if tasksWindow == nil {
             let window = NSWindow(contentViewController: NSHostingController(rootView: WorkView().environment(self).font(.voila(13))))
             window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
@@ -816,9 +855,12 @@ final class AppModel {
 
     /// Opens the meeting card on request (a click in the Today view or the menu bar).
     func showMeeting(_ meeting: Meeting) {
-        // Beside the panel when it is on screen; the centered card is for the start-time notice.
+        // A second click on the event that is open closes it.
+        if meetingCard.isShowing(meeting) { meetingCard.close(); return }
+        // Inside the panel's window when it is on screen (beside the compact pill, which is too
+        // small for that); the centered card is for the start-time notice.
         let anchor = (panel?.panel.isVisible ?? false) ? panel?.panel.frame : nil
-        meetingCard.present([meeting], activate: true, beside: anchor)
+        meetingCard.present([meeting], activate: true, beside: anchor, inPanel: true)
     }
 
     /// Answers an invitation from the meeting card; returns what went wrong, or nil.
@@ -1092,6 +1134,8 @@ struct MenuBarSettingsItems: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        // The way back to a closed panel when Voilà isn't in the Dock.
+        Button(model.isPanelVisible ? "Close Panel" : "Show Panel") { model.togglePanel() }
         Button(model.isCompact ? "Expand Panel" : "Compact Panel") { model.setCompact(!model.isCompact) }
             .disabled(model.dockEdge != nil)
         Button("Settings…") { model.showSettings() }

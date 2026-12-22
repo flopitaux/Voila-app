@@ -112,21 +112,9 @@ struct MenuBarPanel: View {
 
     private var footer: some View {
         HStack(spacing: 6) {
-            footerButton(model.isPanelVisible ? "Close Panel" : "Show Panel",
-                         symbol: model.isPanelVisible ? "rectangle.slash" : "rectangle.on.rectangle") {
-                dismiss(); model.togglePanel()
-            }
             if model.auth.isSignedIn {
-                // Icon only, with the calendar connected: three titles don't fit the panel's width.
-                footerButton("Refresh", symbol: "arrow.clockwise", iconOnly: model.showsCalendar) { model.refreshNow() }
+                footerButton("Refresh", symbol: "arrow.clockwise") { model.refreshNow() }
                     .help("Refresh")
-            }
-            if model.showsCalendar {
-                footerButton("Summary", symbol: "text.alignleft") {
-                    let offset = dayOffset
-                    dismiss(); model.showDayPlan(dayOffset: offset)
-                }
-                .help("Open the day: meetings, free time and tasks, and plan it")
             }
             Spacer()
             Menu {
@@ -146,12 +134,9 @@ struct MenuBarPanel: View {
         .padding(.vertical, 8)
     }
 
-    private func footerButton(_ title: String, symbol: String, iconOnly: Bool = false,
-                              action: @escaping () -> Void) -> some View {
+    private func footerButton(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Group {
-                if iconOnly { Label(title, systemImage: symbol).labelStyle(.iconOnly) } else { Label(title, systemImage: symbol) }
-            }
+            Label(title, systemImage: symbol)
                 .font(.voila(12, .medium))
                 .padding(.horizontal, 9)
                 .padding(.vertical, 5)
