@@ -6,6 +6,32 @@
     <description>Voilà updates</description>
     <language>en</language>
     <item>
+      <title>Version 2.1.0</title>
+      <pubDate>Tue, 22 Dec 2026 04:02:13 GMT</pubDate>
+      <sparkle:version>18</sparkle:version>
+      <sparkle:shortVersionString>2.1.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[<p>Signed with Developer ID and notarized by Apple: open the DMG and drag <strong>Voilà</strong> to <strong>Applications</strong>. Requires macOS 26 or later (Apple Silicon or Intel).</p>
+<h2>One window</h2>
+<ul>
+<li><strong>Events open inside the panel.</strong> Click a meeting and the panel's own window widens, on the side of the screen with room, to show its details: guests, description and files in one scrolling column, with the reply and <strong>Join</strong> buttons fixed at the bottom. Click another meeting to switch; click the same one again, press Esc or ✕ to close. With no room on either side, the details take the list's place.</li>
+<li><strong>Day, Tasks and Insights open the same way</strong>, at one fixed size, with the <strong>Day | Tasks | Insights</strong> toggle on top. They still open in their own window when the panel is hidden or compact.</li>
+<li>The card that announces a meeting at its start time is unchanged.</li>
+</ul>
+<h2>Simpler</h2>
+<ul>
+<li><strong>The morning digest is gone.</strong> The Day view has the same summary whenever you want it.</li>
+<li>The menu bar window's footer keeps <strong>Refresh</strong>; <strong>Show / Close Panel</strong> is now in its <strong>⋯</strong> menu, and <strong>Summary</strong> is removed (click the date at the top of the panel's agenda instead).</li>
+</ul>
+<h2>Security</h2>
+<ul>
+<li>When Google ends your sign-in, Voilà now clears everything a normal sign-out clears.</li>
+<li>The address Voilà checks for updates, and whether copied calendar blocks show their details, can no longer be changed by editing the app's preferences from outside.</li>
+</ul>
+<p>More at <a href="https://voila-app.dev/" rel="nofollow">voila-app.dev</a>.</p>]]></description>
+      <enclosure url="https://github.com/flopitaux/Voila-app/releases/download/v2.1.0/Voila-2.1.0.dmg" type="application/octet-stream" sparkle:edSignature="cox6vSxpRaoEpSutIqD2GBbJG7WAuibPQQbHM1I2USPQlCbB2n4ArirUVaQzV4Nwk/N46eET07Iv2vDLAVxmAg==" length="10215230"/>
+    </item>
+    <item>
       <title>Version 2.0.1</title>
       <pubDate>Tue, 22 Dec 2026 03:13:52 GMT</pubDate>
       <sparkle:version>17</sparkle:version>
