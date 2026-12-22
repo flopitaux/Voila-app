@@ -6,6 +6,28 @@
     <description>Voilà updates</description>
     <language>en</language>
     <item>
+      <title>Version 2.0.1</title>
+      <pubDate>Tue, 22 Dec 2026 03:13:52 GMT</pubDate>
+      <sparkle:version>17</sparkle:version>
+      <sparkle:shortVersionString>2.0.1</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[<p>Signed with Developer ID and notarized by Apple: open the DMG and drag <strong>Voilà</strong> to <strong>Applications</strong>. Requires macOS 26 or later (Apple Silicon or Intel).</p>
+<p><strong>Voilà 2.0.1 is a security update. Please install it.</strong></p>
+<h2>Security</h2>
+<ul>
+<li><strong>Nothing from Google is kept in a cache on disk anymore.</strong> Earlier versions let macOS cache what Google answered, together with the short-lived access key sent with each request, in a file in your Library folder that other apps on your Mac could read. Voilà no longer writes that cache and deletes the old one the first time 2.0.1 opens. Your sign-in itself was, and stays, in the macOS Keychain.</li>
+<li><strong>Signing out always reaches Google.</strong> If you sign out while offline, Voilà finishes revoking its access the next time it opens.</li>
+<li><strong>Links from invitations:</strong> only secure (https) links are shown and opened, and pointing at a link shows the site it really goes to.</li>
+<li><strong>Updates</strong> are verified before they are unpacked.</li>
+</ul>
+<h2>Website</h2>
+<ul>
+<li>The website no longer loads any script from another site; the privacy policy is updated to match.</li>
+</ul>
+<p>More at <a href="https://voila-app.dev/" rel="nofollow">voila-app.dev</a>.</p>]]></description>
+      <enclosure url="https://github.com/flopitaux/Voila-app/releases/download/v2.0.1/Voila-2.0.1.dmg" type="application/octet-stream" sparkle:edSignature="1MBocI1Hc1n0aUfvdvlzt+5HzaDEA5HdPsIvA9//j0fIUKaOMvWigipY9hBjz89hUiOStLsRpBNLLNHTVk4ADw==" length="10212566"/>
+    </item>
+    <item>
       <title>Version 2.0</title>
       <pubDate>Mon, 21 Dec 2026 04:22:30 GMT</pubDate>
       <sparkle:version>16</sparkle:version>
