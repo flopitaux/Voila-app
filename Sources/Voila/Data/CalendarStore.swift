@@ -690,7 +690,10 @@ final class CalendarStore {
         var remove: [Meeting] = []
         var move: [(block: Meeting, to: DateInterval)] = []
         var create: [DateInterval] = []
-        var isEmpty: Bool { remove.isEmpty && move.isEmpty && create.isEmpty }
+        /// Blocks in the right slot that are still plain events, from before Voilà created
+        /// them with Google's "Focus time" type: each is replaced by one of that type.
+        var convert: [Meeting] = []
+        var isEmpty: Bool { remove.isEmpty && move.isEmpty && create.isEmpty && convert.isEmpty }
     }
 
     /// Compares the blocks Voilà should have with the ones it has. Only its own blocks that
@@ -709,6 +712,7 @@ final class CalendarStore {
             // Same slot and title: nothing to do.
             if block.title == focus.title, let index = wanted.firstIndex(where: { $0.start == block.start && $0.end == block.end }) {
                 wanted.remove(at: index)
+                if !isSample, !block.isFocusTime { changes.convert.append(block) }
             } else {
                 loose.append(block)
             }
@@ -768,7 +772,23 @@ final class CalendarStore {
                 }
                 drop(block)
             }
+            // Google never changes an event's type: a plain block becomes a "Focus time" one
+            // by creating the new block first, then deleting the old one.
+            func replace(_ block: Meeting, at slot: DateInterval) async throws -> Bool {
+                guard !isSample, !block.isFocusTime, api.offersFocusTime,
+                      let made = try await api.createFocusTimeBlock(title: title, start: slot.start, end: slot.end)
+                else { return false }
+                if let made = Meeting(made) { add(made) }
+                do { try await api.deleteEvent(eventID: block.id) }
+                catch let error as CalendarError where error.status == 404 || error.status == 410 {}   // already gone
+                drop(block)
+                return true
+            }
+            for block in changes.convert {
+                guard try await replace(block, at: DateInterval(start: block.start, end: block.end)) else { break }
+            }
             for (block, slot) in changes.move {
+                if try await replace(block, at: slot) { continue }
                 let moved = isSample ? sample(slot)
                     : Meeting(try await api.moveFocusBlock(eventID: block.id, title: title, start: slot.start, end: slot.end))
                 drop(block)
@@ -977,6 +997,12 @@ final class CalendarStore {
         }
         announced.formUnion(due.map(\.occurrenceKey))
         return due
+    }
+
+    /// The meetings of a snoozed card that still deserve one: not over, cancelled or declined
+    /// since. As they are now, so a change made meanwhile shows.
+    func snoozed(_ keys: Set<String>, at date: Date) -> [Meeting] {
+        attending.filter { keys.contains($0.occurrenceKey) && $0.end > date }
     }
 
     /// Meetings that have just begun (whatever the card setting) and weren't reported yet:

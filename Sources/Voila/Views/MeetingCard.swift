@@ -34,6 +34,8 @@ final class MeetingCardController {
     private var trackGeneration = 0
     /// What Join does (the app opens the link and pauses the running task).
     var onJoin: ((Meeting) -> Void)?
+    /// What Snooze does on the card that announces a meeting: the card comes back at that time.
+    var onSnooze: (([Meeting], Date) -> Void)?
     /// Colleagues' job titles, shown next to internal guests.
     var directory: DirectoryStore?
     /// How the card answers invitations (nil: no reply buttons).
@@ -79,7 +81,9 @@ final class MeetingCardController {
     /// nil centers it on the screen, as for the card that announces a meeting.
     /// `inPanel`: a meeting clicked in the panel opens inside the panel's own window, which
     /// widens to make room, instead of in a window of its own.
-    func present(_ meetings: [Meeting], activate: Bool, beside: NSRect? = nil, inPanel: Bool = false) {
+    /// `snoozable`: the card popped up by itself, so it offers to come back later.
+    func present(_ meetings: [Meeting], activate: Bool, beside: NSRect? = nil, inPanel: Bool = false,
+                 snoozable: Bool = false) {
         guard !meetings.isEmpty else { return }
         let panel = self.panel ?? MeetingPanel()
         self.panel = panel
@@ -96,6 +100,9 @@ final class MeetingCardController {
                                    onClose: { [weak self] in self?.close() })
         card.previous = previous
         card.next = next
+        if snoozable, onSnooze != nil {
+            card.onSnooze = { [weak self] date in self?.onSnooze?(meetings, date) }
+        }
         card.onStep = { [weak self] meeting in
             guard let self else { return }
             self.present([meeting], activate: true, beside: self.lastBeside, inPanel: self.lastInPanel)
@@ -240,6 +247,8 @@ struct MeetingCardView: View {
     var previous: Meeting? = nil
     var next: Meeting? = nil
     var onStep: ((Meeting) -> Void)? = nil
+    /// Set on the card that pops up before a meeting: hides it until the given time.
+    var onSnooze: ((Date) -> Void)? = nil
     /// Set when the card is a drawer of the panel: it fills the drawer and scrolls, instead of
     /// being a card sized to its content.
     var drawer: DrawerSide? = nil
@@ -248,9 +257,50 @@ struct MeetingCardView: View {
 
     private static let columnWidth: CGFloat = 460
 
-    /// Previous, next and close, in the top right corner.
+    /// Snooze, on the card that popped up by itself. Only the delays that end before the
+    /// meeting does are offered, and "when it starts" only while it hasn't begun.
+    @ViewBuilder
+    private func snoozeMenu(_ onSnooze: @escaping (Date) -> Void) -> some View {
+        TimelineView(.periodic(from: .now, by: 20)) { context in
+            let now = context.date
+            let start = meetings.map(\.start).min() ?? now
+            let end = meetings.map(\.end).max() ?? now
+            let delays = [5, 15, 30].filter { now.addingTimeInterval(Double($0) * 60) < end }
+            let untilStart = start.timeIntervalSince(now) > 60
+            if !delays.isEmpty || untilStart {
+                Menu {
+                    ForEach(delays, id: \.self) { minutes in
+                        Button("\(minutes) Minutes") {
+                            onSnooze(Date().addingTimeInterval(Double(minutes) * 60))
+                        }
+                    }
+                    if untilStart {
+                        Divider()
+                        Button(meetings.count == 1 ? "Until It Starts" : "Until They Start") { onSnooze(start) }
+                    }
+                } label: {
+                    Label("Snooze", systemImage: "moon.zzz")
+                        .font(.voila(12, .semibold))
+                        .foregroundStyle(Theme.soft)
+                        .padding(.horizontal, 11)
+                        .frame(height: 28)
+                        .background(.primary.opacity(0.08), in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .pointerStyle(.link)
+                .help("Hide this card and show it again later")
+            }
+        }
+    }
+
+    /// Snooze, previous, next and close, in the top right corner.
     private var controls: some View {
         HStack(spacing: 6) {
+            if let onSnooze { snoozeMenu(onSnooze) }
             if onStep != nil, previous != nil || next != nil {
                 stepButton(previous, symbol: "chevron.left", word: "Previous", key: .leftArrow)
                 stepButton(next, symbol: "chevron.right", word: "Next", key: .rightArrow)

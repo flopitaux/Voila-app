@@ -73,6 +73,8 @@ final class AppModel {
     @ObservationIgnored private var clockTimer: Timer?
     @ObservationIgnored private let meetingCard = MeetingCardController()
     @ObservationIgnored private var meetingAlarm: Task<Void, Never>?
+    /// The cards snoozed and still to come back, by the meetings they are about.
+    @ObservationIgnored private var snoozes: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var settingsWindow: NSWindow?
     @ObservationIgnored private let workToolbar = WorkToolbar()
     /// The Day, Tasks and Insights window shows one of them, picked with the toggle in the
@@ -154,6 +156,7 @@ final class AppModel {
         // Set from the start, so a click on a notification sent before this launch is heard.
         UNUserNotificationCenter.current().delegate = DigestPresenter.shared
         meetingCard.onJoin = { [weak self] meeting in self?.join(meeting) }
+        meetingCard.onSnooze = { [weak self] meetings, date in self?.snooze(meetings, until: date) }
         meetingCard.directory = directory
         // Previous and next go through the meetings the Today view lists.
         meetingCard.meetingsToStep = { [weak self] in
@@ -223,7 +226,7 @@ final class AppModel {
             DispatchQueue.main.asyncAfter(deadline: .now() + (side ? 1 : 0)) { [weak self] in
                 guard let self else { return }
                 self.meetingCard.present(self.calendar.meetings.filter { ids.contains($0.id) }, activate: false,
-                                         beside: side ? self.panel?.panel.frame : nil, inPanel: side)
+                                         beside: side ? self.panel?.panel.frame : nil, inPanel: side, snoozable: !side)
             }
             // VOILA_DEMO_PERSON=chloe.martin@acme.com opens that person's profile in a window.
             if let email = ProcessInfo.processInfo.environment["VOILA_DEMO_PERSON"] {
@@ -366,6 +369,8 @@ final class AppModel {
         refreshLoop?.cancel()
         meetingAlarm?.cancel()
         meetingCard.close()
+        snoozes.values.forEach { $0.cancel() }   // a snoozed card names a meeting and its guests
+        snoozes = [:]
         auth.signOut()
         store.reset()
         calendar.reset()
@@ -913,7 +918,25 @@ final class AppModel {
         guard showsCalendar, !isDemo else { return }
         if !calendar.takeStarted(at: .now).isEmpty { pauseRunningTask() }
         let due = calendar.takeDue(at: .now)
-        if !due.isEmpty { meetingCard.present(due, activate: false) }
+        if !due.isEmpty { meetingCard.present(due, activate: false, snoozable: true) }
+    }
+
+    /// Hides the card that announced these meetings and shows it again at `date`, unless they
+    /// are over, cancelled or declined by then. Kept in memory: quitting Voilà forgets it.
+    private func snooze(_ meetings: [Meeting], until date: Date) {
+        Analytics.track("meeting_snoozed")
+        meetingCard.close()
+        let keys = Set(meetings.map(\.occurrenceKey))
+        let id = keys.sorted().joined(separator: "\n")
+        snoozes[id]?.cancel()
+        snoozes[id] = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(max(0, date.timeIntervalSinceNow)))
+            guard !Task.isCancelled, let self else { return }
+            self.snoozes[id] = nil
+            guard self.showsCalendar else { return }
+            let back = self.calendar.snoozed(keys, at: .now)
+            if !back.isEmpty { self.meetingCard.present(back, activate: false, snoozable: true) }
+        }
     }
 
     /// Sleeps until the next meeting's start so its card appears on time (the 15 s clock alone

@@ -155,19 +155,53 @@ final class CalendarAPI {
 
     // MARK: Focus blocks
 
-    private func focusBody(title: String, start: Date, end: Date) throws -> Data {
+    /// `asFocusTime` makes it an event of Google's own "Focus time" type rather than a plain one.
+    private func focusBody(title: String, start: Date, end: Date, asFocusTime: Bool = false) throws -> Data {
         func when(_ date: Date) -> [String: String] {
             ["dateTime": ISO8601.format(date), "timeZone": TimeZone.current.identifier]
         }
-        return try JSONSerialization.data(withJSONObject: [
+        var body: [String: Any] = [
             "summary": title, "start": when(start), "end": when(end),
             "reminders": ["useDefault": false],   // a block is not something to be reminded of
             "extendedProperties": ["private": [GEvent.focusMarker: Meeting.focusMarker(start: start, end: end, title: title)]],
-        ])
+        ]
+        if asFocusTime {
+            body["eventType"] = "focusTime"
+            body["transparency"] = "opaque"   // Google requires a focus time event to be "busy"
+            // Holding the time is all Voilà does: it never declines an invitation for the user.
+            body["focusTimeProperties"] = ["autoDeclineMode": "declineNone"]
+        }
+        return try JSONSerialization.data(withJSONObject: body)
     }
 
-    /// Creates a block with nobody invited, marked as Voilà's.
+    /// Set once Google refuses the "Focus time" type (it exists only on some Google Workspace
+    /// plans, not on personal accounts): from then on the blocks are created as plain events.
+    private var focusTimeRefused = false
+
+    /// False once Google has refused the "Focus time" type for this account.
+    var offersFocusTime: Bool { !focusTimeRefused }
+
+    /// Creates a block of Google's "Focus time" type, or returns nil when the account doesn't
+    /// have that type (nothing is created then).
+    func createFocusTimeBlock(title: String, start: Date, end: Date) async throws -> GEvent? {
+        guard !focusTimeRefused else { return nil }
+        do {
+            let body = try focusBody(title: title, start: start, end: end, asFocusTime: true)
+            let made = try JSONDecoder().decode(GEvent.self, from: await get("calendars/primary/events", query: [:], patch: body, method: "POST"))
+            // Accepted but made a plain event: asking again would give the same.
+            if made.eventType != "focusTime" { focusTimeRefused = true }
+            return made
+        } catch let error as CalendarError where (error.status == 400 || error.status == 403)
+                    && !error.isTransient && !error.isMissingScope {
+            focusTimeRefused = true
+            return nil
+        }
+    }
+
+    /// Creates a block with nobody invited, marked as Voilà's. It is of Google's "Focus time"
+    /// type where the account has it, and a plain event otherwise.
     func createFocusBlock(title: String, start: Date, end: Date) async throws -> GEvent {
+        if let made = try await createFocusTimeBlock(title: title, start: start, end: end) { return made }
         let body = try focusBody(title: title, start: start, end: end)
         return try JSONDecoder().decode(GEvent.self, from: await get("calendars/primary/events", query: [:], patch: body, method: "POST"))
     }
