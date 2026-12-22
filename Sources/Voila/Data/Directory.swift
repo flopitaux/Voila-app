@@ -298,8 +298,12 @@ final class DirectoryStore {
         org = all
         orgLoadedAt = .now
         if let file = Self.orgFile, let data = try? JSONEncoder().encode(all) {
-            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let fm = FileManager.default
+            try? fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true,
+                                    attributes: [.posixPermissions: 0o700])
+            try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.deletingLastPathComponent().path)
             try? data.write(to: file, options: .atomic)
+            try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
         }
     }
 
@@ -469,7 +473,7 @@ final class DirectoryStore {
         comps.percentEncodedQuery = comps.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         var request = URLRequest(url: comps.url!)
         request.setValue("Bearer \(try await auth.validAccessToken(forceRefresh: !retry))", forHTTPHeaderField: "Authorization")
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await GoogleSession.shared.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         if status == 401 && retry { return try await self.request(method, items, retry: false) }
         guard (200..<300).contains(status) else {

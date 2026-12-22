@@ -273,7 +273,7 @@ final class CalendarAPI {
         if let method { request.httpMethod = method }
         request.setValue("Bearer \(try await auth.validAccessToken(forceRefresh: !retry))",
                          forHTTPHeaderField: "Authorization")
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await GoogleSession.shared.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         if status == 401 && retry { return try await send(path, query: query, patch: patch, method: method, retry: false) }
         guard (200..<300).contains(status) else {

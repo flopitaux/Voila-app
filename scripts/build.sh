@@ -25,6 +25,11 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 BIN="$(swift build -c release "${ARCHS[@]}" --show-bin-path)"
 cp "$BIN/Voila" "$APP/Contents/MacOS/Voila"
+# Universal builds come with a second library search path (Contents/lib) that the app never
+# uses: only Contents/Frameworks may supply a library.
+if [[ "$(otool -l "$APP/Contents/MacOS/Voila")" == *"@executable_path/../lib "* ]]; then
+  install_name_tool -delete_rpath @executable_path/../lib "$APP/Contents/MacOS/Voila"
+fi
 # Sparkle (auto-updates) is loaded from Contents/Frameworks (rpath @executable_path/../Frameworks).
 mkdir -p "$APP/Contents/Frameworks"
 ditto "$BIN/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"

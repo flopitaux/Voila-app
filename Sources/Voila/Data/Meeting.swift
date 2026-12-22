@@ -551,7 +551,7 @@ struct MeetingLink: Hashable {
         let plain = text.replacingOccurrences(of: "&amp;", with: "&")
         return detector.matches(in: plain, range: NSRange(plain.startIndex..., in: plain))
             .compactMap(\.url)
-            .filter { $0.scheme == "https" || $0.scheme == "http" }
+            .filter(\.isWebLink)
     }
 
     /// The URL that opens straight in the installed app (Zoom, Teams), else the web link.
@@ -645,7 +645,9 @@ enum HostMatch {
 }
 
 extension URL {
-    var isWebLink: Bool { scheme?.lowercased() == "https" || scheme?.lowercased() == "http" }
+    /// Only encrypted web links are shown and opened: not another kind of URL, and not plain
+    /// http, which anyone on the network could redirect.
+    var isWebLink: Bool { scheme?.lowercased() == "https" }
 }
 
 enum MeetingText {
@@ -704,7 +706,7 @@ enum MeetingText {
         func hasCue(_ text: String) -> Bool { joinCues.contains(where: text.lowercased().contains) }
         func web(_ string: String) -> URL? {
             guard let url = URL(string: string.replacingOccurrences(of: "&amp;", with: "&")),
-                  url.scheme == "https" || url.scheme == "http" else { return nil }
+                  url.isWebLink else { return nil }
             return url
         }
         // <a href="https://…">Join the meeting</a>
@@ -722,7 +724,7 @@ enum MeetingText {
             .replacingOccurrences(of: "&amp;", with: "&").replacingOccurrences(of: "&nbsp;", with: " ")
         guard let detector = MeetingText.linkDetector else { return nil }
         for match in detector.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
-            guard let range = Range(match.range, in: text), let url = match.url, url.scheme?.hasPrefix("http") == true
+            guard let range = Range(match.range, in: text), let url = match.url, url.isWebLink
             else { continue }
             let before = text[..<range.lowerBound].suffix(90)
             // Only the sentence leading up to the link counts, not an earlier paragraph.

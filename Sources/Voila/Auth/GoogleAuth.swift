@@ -92,6 +92,8 @@ final class GoogleAuth {
         let storedRefresh = Keychain.get(prefix + "refreshToken")
         refreshToken = storedRefresh
         isSignedIn = storedRefresh != nil
+        // A sign-out made offline: Google has not been told yet.
+        if let pending = Keychain.get(prefix + "pendingRevoke") { Self.revoke(pending, pendingKey: prefix + "pendingRevoke") }
     }
 
     func saveCredentials(clientID: String, clientSecret: String) {
@@ -164,8 +166,11 @@ final class GoogleAuth {
             "code_verifier": verifier,
         ])
         guard let refresh = token.refresh_token else { throw AuthError.noRefreshToken }
+        guard Keychain.set(refresh, for: key("refreshToken")) else {
+            Self.revoke(refresh, pendingKey: key("pendingRevoke"))
+            throw AuthError.server("Voilà couldn't save the sign-in in your Keychain. Please try again.")
+        }
         refreshToken = refresh
-        Keychain.set(refresh, for: key("refreshToken"))
         accessToken = token.access_token
         expiry = Date().addingTimeInterval(TimeInterval(token.expires_in ?? 3600))
         let granted = Set(token.scope?.split(separator: " ").map(String.init) ?? [])
@@ -204,13 +209,7 @@ final class GoogleAuth {
     }
 
     func signOut() {
-        if let token = refreshToken ?? accessToken {
-            var request = URLRequest(url: URL(string: "https://oauth2.googleapis.com/revoke")!)
-            request.httpMethod = "POST"
-            request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-            request.httpBody = Data("token=\(token.formEncoded)".utf8)
-            Task.detached { _ = try? await URLSession.shared.data(for: request) }
-        }
+        if let token = refreshToken ?? accessToken { Self.revoke(token, pendingKey: key("pendingRevoke")) }
         refreshToken = nil
         accessToken = nil
         expiry = .distantPast
@@ -219,6 +218,30 @@ final class GoogleAuth {
         setDirectoryAccess(false)
         setReplyAccess(false)
         isSignedIn = false
+    }
+
+    /// Tells Google to stop honoring a token. Until Google has answered, the token waits in the
+    /// Keychain under `pendingKey`: a sign-out made offline is finished at the next launch
+    /// instead of leaving a working token behind.
+    private nonisolated static func revoke(_ token: String, pendingKey: String) {
+        Keychain.set(token, for: pendingKey)
+        var request = URLRequest(url: URL(string: "https://oauth2.googleapis.com/revoke")!)
+        request.httpMethod = "POST"
+        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Data("token=\(token.formEncoded)".utf8)
+        Task.detached {
+            for delay in [0, 3, 15] {
+                try? await Task.sleep(for: .seconds(delay))
+                guard let (_, response) = try? await GoogleSession.shared.data(for: request),
+                      let status = (response as? HTTPURLResponse)?.statusCode else { continue }
+                // 400: Google no longer knows the token (already revoked or expired).
+                if status == 200 || status == 400 {
+                    // Unless another sign-out has put a newer token there meanwhile.
+                    if Keychain.get(pendingKey) == token { Keychain.set(nil, for: pendingKey) }
+                    return
+                }
+            }
+        }
     }
 
     /// Returns a valid access token, refreshing it when needed (concurrent callers share one refresh).
@@ -269,7 +292,7 @@ final class GoogleAuth {
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         request.httpBody = Data(form.map { "\($0.key)=\($0.value.formEncoded)" }.joined(separator: "&").utf8)
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await GoogleSession.shared.data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else {
             if let err = try? JSONDecoder().decode(TokenError.self, from: data) {
                 throw AuthError.server("\(err.error): \(err.error_description ?? "")")

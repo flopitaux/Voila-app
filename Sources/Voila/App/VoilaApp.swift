@@ -358,6 +358,7 @@ final class AppModel {
         store.reset()
         calendar.reset()
         directory.reset()
+        GoogleSession.keepNothingOnDisk()
         // Reminders already queued name meetings and guests: none may arrive after signing out.
         schedulePrepReminders()
         let center = UNUserNotificationCenter.current()
@@ -993,6 +994,8 @@ final class AppModel {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Apply "Show in Dock" before the Dock icon would appear.
     func applicationWillFinishLaunching(_ notification: Notification) {
+        // Before any request: no response or token is kept on disk, and what an earlier version left is deleted.
+        GoogleSession.keepNothingOnDisk()
         if UserDefaults.standard.bool(forKey: "hideDockIcon") { NSApp.setActivationPolicy(.accessory) }
     }
 

@@ -912,6 +912,7 @@ private struct FileChip: View {
         .disabled(file.url == nil)
         .pointerStyle(file.url == nil ? .default : .link)
         .onHover { hovering = $0 }
-        .help(file.url == nil ? file.title : "Open \(file.title)")
+        // The words of a link are the sender's: the site it really goes to is always named.
+        .help(file.url.map { "Open \(file.title)\n\($0.host() ?? $0.absoluteString)" } ?? file.title)
     }
 }

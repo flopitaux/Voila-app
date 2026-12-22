@@ -128,7 +128,7 @@ final class LoopbackServer: @unchecked Sendable {
         .card{background:rgba(255,255,255,.16);backdrop-filter:blur(20px);padding:48px 56px;border-radius:28px;
         text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.2)}
         h1{margin:0 0 8px;font-size:32px}p{margin:0;opacity:.9;font-size:16px}
-        </style></head><body><div class="card"><h1>\(title)</h1><p>\(sub)</p></div></body></html>
+        </style><script>history.replaceState(null,"","/")</script></head><body><div class="card"><h1>\(title)</h1><p>\(sub)</p></div></body></html>
         """
     }
 }

@@ -21,8 +21,14 @@ final class AgendaStore {
 
     private static let key = "oneOnOneAgendaItems"
 
+    #if DEBUG
+    private static let isDemo = ProcessInfo.processInfo.environment["VOILA_DEMO"] == "1"
+    #else
+    private static let isDemo = false
+    #endif
+
     private init() {
-        if ProcessInfo.processInfo.environment["VOILA_DEMO"] == "1" {
+        if Self.isDemo {
             lists = ["sarah.lin@acme.com": [Item(text: "Headcount for the analytics launch"),
                                             Item(text: "Feedback on the Q4 memo"),
                                             Item(text: "Offsite dates", isDone: true)]]
@@ -66,7 +72,7 @@ final class AgendaStore {
     }
 
     private func save() {
-        guard ProcessInfo.processInfo.environment["VOILA_DEMO"] != "1" else { return }
+        guard !Self.isDemo else { return }
         lists = lists.filter { !$0.value.isEmpty }
         if let data = try? JSONEncoder().encode(lists) { UserDefaults.standard.set(data, forKey: Self.key) }
     }

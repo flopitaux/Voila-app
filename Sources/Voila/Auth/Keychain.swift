@@ -13,19 +13,21 @@ enum Keychain {
     private static let disabled = false
     #endif
 
-    static func set(_ value: String?, for account: String) {
-        guard !disabled else { return }
+    /// False when the value could not be saved (a locked or damaged keychain).
+    @discardableResult
+    static func set(_ value: String?, for account: String) -> Bool {
+        guard !disabled else { return true }
         let base: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
         ]
         SecItemDelete(base as CFDictionary)
-        guard let value, !value.isEmpty, let data = value.data(using: .utf8) else { return }
+        guard let value, !value.isEmpty, let data = value.data(using: .utf8) else { return true }
         var add = base
         add[kSecValueData as String] = data
         add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        SecItemAdd(add as CFDictionary, nil)
+        return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
     }
 
     static func get(_ account: String) -> String? {
