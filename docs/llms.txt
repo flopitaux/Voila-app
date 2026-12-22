@@ -16,7 +16,7 @@
 - Plan the day: the Day window draws the day as a calendar with every free stretch of the working hours, next to the day's tasks and those due in the next 7 days. Dragging a task onto a free stretch holds that time on the calendar; Plan the Day places all of them.
 - Menu bar: a countdown to the next meeting and a timeline of the day, with a second and a third time zone.
 - Insights: hours in meetings and in focus for the week, 30 or 60 days, by type of meeting and by person; a 1:1s view for a manager's reports.
-- Calendar care, each with its own switch: colors by type of meeting, focus time protection (focus blocks when free time runs low), calendar sync from a second Google account as busy blocks, meeting checks, a morning digest, a prep reminder before meetings with outside guests, and a private 1:1 agenda per person.
+- Calendar care, each with its own switch: colors by type of meeting, focus time protection (focus blocks when free time runs low), calendar sync from a second Google account as busy blocks, meeting checks, a prep reminder before meetings with outside guests, and a private 1:1 agenda per person.
 
 ## About the maker
 

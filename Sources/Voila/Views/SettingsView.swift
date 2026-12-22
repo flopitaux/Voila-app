@@ -120,10 +120,6 @@ struct SettingsView: View {
                 note("Helps improve Voilà: which features are used and on which version, with a random ID for this Mac. Never your tasks, meetings, names or email addresses.")
             }
         }
-        section("Morning Digest") {
-            Toggle("Send a summary of the day each morning", isOn: Binding(get: { model.sendsDigest }, set: { model.setSendsDigest($0) }))
-            note("One notification on your working days, the first time Voilà is open after 6:00: your meetings, what to check, and the tasks that are due.")
-        }
         if model.auth.isSignedIn {
             section("Google Account") {
                 Button("Sign Out of Google") { model.signOut() }

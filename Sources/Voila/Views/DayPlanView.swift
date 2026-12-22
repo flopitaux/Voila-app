@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// The Day window (a click on the date in the Today view, or Summary under the menu bar
-/// timeline): one day at a glance, and the place to plan it. The headline of the morning
-/// digest and four figures (meetings, time in them, free time, tasks) across the top; then two
+/// timeline): one day at a glance, and the place to plan it. A headline that sums
+/// up the day and four figures (meetings, time in them, free time, tasks) across the top; then two
 /// columns: the day as a calendar, drawn to scale with its free stretches, and the day's tasks,
 /// each of which can be given one of those stretches. **Plan the Day** does it for all at once.
 struct DayPlanView: View {

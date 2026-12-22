@@ -130,6 +130,9 @@ final class AppModel {
         store = TaskStore(auth: auth)
         calendar = CalendarStore(auth: auth, syncAuth: syncAuth)
         directory = DirectoryStore(auth: auth)
+        // The morning digest is gone: its settings go too.
+        UserDefaults.standard.removeObject(forKey: "morningDigest")
+        UserDefaults.standard.removeObject(forKey: "digestDay")
         // Access taken away at Google: nothing read with it stays on this Mac.
         auth.onForcedSignOut = { [weak self] in self?.signOut() }
         calendar.onChange = { [weak self] in
@@ -225,7 +228,7 @@ final class AppModel {
                 window.makeKeyAndOrderFront(nil)
                 demoWindows.append(window)
             }
-            // VOILA_DEMO_INSIGHTS=week or 1:1s opens the Insights window; VOILA_DEMO_DIGEST=1 prints the digest.
+            // VOILA_DEMO_INSIGHTS=week or 1:1s opens the Insights window; VOILA_DEMO_DIGEST=1 prints the day's summary.
             if ProcessInfo.processInfo.environment["VOILA_DEMO_INSIGHTS"] != nil { showInsights() }
             if ProcessInfo.processInfo.environment["VOILA_DEMO_TASKS"] == "1" { showTasksBoard() }
             // VOILA_DEMO_DAY=1 opens the Day window on tomorrow (0: today); VOILA_DEMO_PLAN=1 also plans that day.
@@ -292,7 +295,6 @@ final class AppModel {
         refreshLoop = Task { [weak self] in
             await self?.calendar.refresh()
             await self?.store.bootstrap()
-            self?.sendDigestIfDue()
             var minutes = 0
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(60))
@@ -301,7 +303,6 @@ final class AppModel {
                 // Tasks sync every minute; the calendar changes less often: every 5 minutes.
                 minutes += 1
                 if minutes % 5 == 0 { await self.calendar.refresh() }
-                self.sendDigestIfDue()
             }
         }
     }
@@ -346,7 +347,6 @@ final class AppModel {
             "task_blocks": .flag(calendar.schedulesTasks),
             "one_on_one_agenda": .flag(AgendaStore.shared.isOn),
             "prep_reminder": .flag(sendsPrepReminder),
-            "morning_digest": .flag(sendsDigest),
             "extra_time_zones": .count(calendar.extraTimeZones.count),
         ])
     }
@@ -586,16 +586,7 @@ final class AppModel {
         }
     }
 
-    // MARK: Morning digest
-
-    /// Whether a summary of the day is sent as a notification each morning (Settings ▸ General).
-    private(set) var sendsDigest = UserDefaults.standard.object(forKey: "morningDigest") as? Bool ?? true
-
-    func setSendsDigest(_ on: Bool) {
-        sendsDigest = on
-        UserDefaults.standard.set(on, forKey: "morningDigest")
-        if on { sendDigestIfDue() }
-    }
+    // MARK: Summary of a day (the headline of the Day window)
 
     /// "5 meetings today, first at 9:30" with what to check and the tasks due. For another
     /// `day` (the one shown in the Today view or on the menu bar timeline): "3 meetings
@@ -630,28 +621,6 @@ final class AppModel {
         let hours = Meeting.occupied(today) / 3600   // overlapping meetings count once
         if !today.isEmpty { lines.insert("\(hours.formatted(.number.precision(.fractionLength(0...1))))h in meetings", at: 0) }
         return (title, lines.isEmpty ? "Nothing to check and no tasks due." : lines.joined(separator: " · "))
-    }
-
-    /// Sends today's digest once, on a working day, the first time the calendar is loaded after 6:00.
-    func sendDigestIfDue() {
-        let now = Date(), cal = Calendar.current
-        // The local day: the UTC date changes in the middle of the day away from Greenwich,
-        // which sent the digest twice, or in the afternoon.
-        let day = now.formatted(Date.ISO8601FormatStyle(timeZone: cal.timeZone).year().month().day())
-        guard sendsDigest, !isDemo, showsCalendar, calendar.hasLoaded, cal.component(.hour, from: now) >= 6,
-              calendar.focus.weekdays.contains(cal.component(.weekday, from: now)),
-              UserDefaults.standard.string(forKey: "digestDay") != day else { return }
-        UserDefaults.standard.set(day, forKey: "digestDay")
-        let text = digest(now: now)
-        let center = UNUserNotificationCenter.current()
-        center.delegate = DigestPresenter.shared
-        center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
-            guard granted else { return }
-            let content = UNMutableNotificationContent()
-            content.title = text.title
-            content.body = text.body
-            center.add(UNNotificationRequest(identifier: "digest-\(day)", content: content, trigger: nil))
-        }
     }
 
     /// Settings ▸ Other…: any of the system's time zones, typed or picked from a list.
@@ -1142,7 +1111,7 @@ struct MenuBarSettingsItems: View {
     }
 }
 
-/// Lets the morning digest show as a banner even while Voilà is the app in front.
+/// Lets a prep reminder show as a banner even while Voilà is the app in front, and opens its meeting on a click.
 final class DigestPresenter: NSObject, UNUserNotificationCenterDelegate {
     static let shared = DigestPresenter()
 
