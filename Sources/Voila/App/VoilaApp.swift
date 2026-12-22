@@ -513,8 +513,9 @@ final class AppModel {
     /// False when the panel can't carry it (hidden, or the compact pill).
     @discardableResult
     private func openWorkDrawer() -> Bool {
-        // One size for the three views, so the window doesn't change when switching between them.
-        let width: CGFloat = 980, height: CGFloat = 720
+        // One size for the three views (and an event's details), so the window doesn't change
+        // when switching between them.
+        let width = PanelController.drawerSize.width, height = PanelController.drawerSize.height
         guard let controller = panel, let side = controller.sideForDrawer(width: width, allowsInPlace: false) else { return false }
         let view = NSHostingView(rootView: WorkDrawer(side: side, isDocked: dockEdge != nil).environment(self).font(.voila(13)))
         view.sizingOptions = []   // the panel sizes it

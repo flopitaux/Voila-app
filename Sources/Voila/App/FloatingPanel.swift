@@ -60,6 +60,9 @@ enum DockEdge: String, CaseIterable {
 final class PanelController {
     static let expandedDefault = NSSize(width: 380, height: 600)
     static let compactHeight: CGFloat = 52
+    /// One size for everything that opens beside the list (an event, the Day, the Tasks, the
+    /// Insights), so the window doesn't change when going from one to another.
+    static let drawerSize = NSSize(width: 980, height: 720)
     /// The pill keeps the expanded panel's width, so the window only changes height.
     static var compactSize: NSSize { NSSize(width: savedExpandedSize.width, height: compactHeight) }
 

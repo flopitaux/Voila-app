@@ -100,7 +100,10 @@ final class MeetingCardController {
             guard let self else { return }
             self.present([meeting], activate: true, beside: self.lastBeside, inPanel: self.lastInPanel)
         }
-        if inPanel, meetings.count == 1, let host = drawerHost, let side = host.sideForDrawer(width: 420, allowsInPlace: true) {
+        // The same size as the Day, Tasks and Insights drawer.
+        let drawerSize = PanelController.drawerSize
+        if inPanel, meetings.count == 1, let host = drawerHost,
+           let side = host.sideForDrawer(width: drawerSize.width, allowsInPlace: false) {
             panel.orderOut(nil)
             card.drawer = side
             card.isDocked = host.dock != nil
@@ -108,7 +111,9 @@ final class MeetingCardController {
                 .environment(\.meetingReplies, replies))
             hosting.sizingOptions = []   // the panel sizes it
             hosting.safeAreaRegions = []
-            host.openDrawer(hosting, side: side, width: 420) { [weak self] in self?.drawerClosed() }
+            host.openDrawer(hosting, side: side, width: drawerSize.width, minHeight: drawerSize.height) { [weak self] in
+                self?.drawerClosed()
+            }
             inDrawer = true
             scheduleAutoClose(for: meetings)
             return
@@ -235,8 +240,8 @@ struct MeetingCardView: View {
     var previous: Meeting? = nil
     var next: Meeting? = nil
     var onStep: ((Meeting) -> Void)? = nil
-    /// Set when the card is a drawer of the panel: one narrow column that fills the drawer's
-    /// height and scrolls, instead of a card sized to its content.
+    /// Set when the card is a drawer of the panel: it fills the drawer and scrolls, instead of
+    /// being a card sized to its content.
     var drawer: DrawerSide? = nil
     /// The panel is a sidebar against the screen edge: square corners.
     var isDocked = false
@@ -265,10 +270,14 @@ struct MeetingCardView: View {
 
     private func drawerBody(_ meeting: Meeting, side: DrawerSide) -> some View {
         let shape = side.shape(isDocked: isDocked)
-        return MeetingDetail(source: meeting, stacked: true, isAlone: true, onJoin: { onJoin(meeting) },
-                             onOpenCalendar: { onOpenCalendar(meeting) }, onClose: onClose)
-            .id(meeting.occurrenceKey)   // another event starts at its top
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        // People beside the notes when the drawer has its full width; one column on a screen
+        // too small to give it.
+        return GeometryReader { geo in
+            MeetingDetail(source: meeting, stacked: geo.size.width < 700, isAlone: true, onJoin: { onJoin(meeting) },
+                          onOpenCalendar: { onOpenCalendar(meeting) }, onClose: onClose)
+                .id(meeting.occurrenceKey)   // another event starts at its top
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
             .font(.voila(14))
             .overlay(alignment: .topTrailing) { controls.padding(12) }
             .background(Theme.background, in: shape)
@@ -351,7 +360,7 @@ private struct MeetingDetail: View {
         return meeting
     }
     var stacked: Bool
-    /// Stacked for lack of width (the drawer), not because other meetings share the card.
+    /// In the panel's drawer: fills it and scrolls (stacked there only for lack of width).
     var isAlone = false
     var onJoin: () -> Void
     var onOpenCalendar: () -> Void
@@ -393,22 +402,30 @@ private struct MeetingDetail: View {
     private var drawerLayout: some View {
         VStack(alignment: .leading, spacing: 0) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: stacked ? 18 : 26) {
                     header
-                    people
-                    if hasTopics { topics }
+                    let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 18))
+                                         : AnyLayout(HStackLayout(alignment: .top, spacing: 36))
+                    layout {
+                        people.frame(maxWidth: stacked ? .infinity : (hasTopics ? 400 : 620), alignment: .topLeading)
+                        if hasTopics { topics.frame(maxWidth: .infinity, alignment: .topLeading) }
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 22)
+                .padding(.horizontal, stacked ? 22 : 32)
                 .padding(.top, 54)      // under the previous, next and close buttons
-                .padding(.bottom, 18)
+                .padding(.bottom, stacked ? 18 : 24)
             }
             Divider().opacity(0.6)
-            VStack(alignment: .leading, spacing: 12) {
-                if replies != nil, source.canReply { replyRow }
-                buttons
+            // Wide: the reply on the left, Join on the right, on one line.
+            let bar = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+                              : AnyLayout(HStackLayout(spacing: 24))
+            bar {
+                if replies != nil, source.canReply { replyRow.frame(maxWidth: stacked ? .infinity : 400) }
+                if !stacked { Spacer(minLength: 0) }
+                buttons.frame(maxWidth: stacked ? .infinity : 340)
             }
-            .padding(.horizontal, 22)
+            .padding(.horizontal, stacked ? 22 : 32)
             .padding(.vertical, 16)
         }
     }
