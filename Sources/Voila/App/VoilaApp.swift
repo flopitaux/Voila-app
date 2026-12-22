@@ -130,6 +130,8 @@ final class AppModel {
         store = TaskStore(auth: auth)
         calendar = CalendarStore(auth: auth, syncAuth: syncAuth)
         directory = DirectoryStore(auth: auth)
+        // Access taken away at Google: nothing read with it stays on this Mac.
+        auth.onForcedSignOut = { [weak self] in self?.signOut() }
         calendar.onChange = { [weak self] in
             guard let self else { return }
             self.armMeetingAlarm()
@@ -358,7 +360,7 @@ final class AppModel {
         store.reset()
         calendar.reset()
         directory.reset()
-        GoogleSession.keepNothingOnDisk()
+        GoogleSession.forgetCachedResponses()
         // Reminders already queued name meetings and guests: none may arrive after signing out.
         schedulePrepReminders()
         let center = UNUserNotificationCenter.current()

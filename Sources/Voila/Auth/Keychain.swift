@@ -30,6 +30,9 @@ enum Keychain {
         return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
     }
 
+    /// True in demo runs, where nothing is stored.
+    static var isDisabled: Bool { disabled }
+
     static func get(_ account: String) -> String? {
         guard !disabled else { return nil }
         let query: [String: Any] = [

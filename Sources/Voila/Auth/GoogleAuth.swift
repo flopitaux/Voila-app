@@ -67,6 +67,10 @@ final class GoogleAuth {
     private var expiry = Date.distantPast
     private var refreshTask: Task<String, Error>?
     private var server: LoopbackServer?
+    /// Called when Google no longer honors the token (access removed from the Google account or
+    /// by an administrator), after the token is forgotten: whoever keeps this account's data
+    /// on the Mac deletes it, as for a sign-out asked from the menu.
+    @ObservationIgnored var onForcedSignOut: (() -> Void)?
 
     var hasCredentials: Bool { !clientID.isEmpty && !clientSecret.isEmpty }
 
@@ -269,6 +273,7 @@ final class GoogleAuth {
                     where ["invalid_grant", "unauthorized_client", "invalid_client"].contains(where: message.contains) {
             // Token revoked, or the app now ships a different OAuth client: ask the user to reconnect.
             signOut()
+            onForcedSignOut?()
             throw AuthError.notSignedIn
         }
     }

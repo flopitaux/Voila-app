@@ -20,8 +20,13 @@ final class Updater {
     func start() {
         guard Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") != nil,
               Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") != nil else { return }
-        let controller = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil,
+        let controller = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: nil,
                                                       userDriverDelegate: nil)
+        // The feed is the one in Info.plist, inside the signed app. Sparkle would prefer an
+        // address written in the preferences, which any program of the user can change: it is
+        // removed before the updater starts.
+        controller.updater.clearFeedURLFromUserDefaults()
+        controller.startUpdater()
         self.controller = controller
         observation = controller.updater.observe(\.canCheckForUpdates, options: [.initial, .new]) { [weak self] updater, _ in
             let can = updater.canCheckForUpdates

@@ -244,12 +244,21 @@ struct SyncSettings: Codable, Equatable {
         if let demo = ProcessInfo.processInfo.environment["VOILA_DEMO_SYNC"] { stored = demo }
         #endif
         guard let json = stored?.data(using: .utf8),
-              let settings = try? JSONDecoder().decode(SyncSettings.self, from: json) else { return SyncSettings() }
+              var settings = try? JSONDecoder().decode(SyncSettings.self, from: json) else { return SyncSettings() }
+        // Preferences can be edited by any program of the user. Showing the other account's
+        // event details to those with access to this calendar is the one choice that shares
+        // more: it counts only when the Keychain, which other programs can't write to
+        // silently, also says the user made it. Otherwise details stay for the user alone.
+        if settings.visibility == .detailsShared, !Keychain.isDisabled, Keychain.get(Self.sharedKey) != "1" {
+            settings.visibility = .detailsPrivate
+        }
         return settings
     }
+    private static let sharedKey = "syncDetailsShared"
 
     func save() {
         guard let json = try? JSONEncoder().encode(self) else { return }
+        Keychain.set(visibility == .detailsShared ? "1" : nil, for: Self.sharedKey)
         UserDefaults.standard.set(String(data: json, encoding: .utf8), forKey: Self.key)
     }
 
