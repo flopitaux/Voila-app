@@ -3,7 +3,9 @@ import Security
 
 /// Tiny wrapper around generic-password Keychain items.
 enum Keychain {
-    private static let service = "com.lopitaux.Voila"
+    /// The app's bundle id, so a test copy with its own id keeps its own items and never
+    /// reads or replaces the sign-in of the installed app.
+    private static let service = Bundle.main.bundleIdentifier ?? "com.lopitaux.Voila"
 
     #if DEBUG
     /// Demo/screenshot runs are ad-hoc signed; touching the real Keychain would trigger

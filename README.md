@@ -135,6 +135,24 @@ Then build with `NOTARY_PROFILE=voila-notary ./scripts/release.sh`, which notari
 2. Tag and push: `git tag v2.1 && git push origin v2.1`.
 3. The **Release** workflow builds, notarizes, signs the update with the `SPARKLE_PRIVATE_KEY` secret, publishes the GitHub release and adds it to `docs/appcast.xml`, the feed installed copies check for updates.
 
+## Mac App Store build
+
+The store gets its own variant of the app: sandboxed (`Resources/Voila-AppStore.entitlements`: the sandbox, outgoing connections, and the one-shot listener on 127.0.0.1 that Google sign-in comes back to) and without Sparkle, since the store delivers updates. `VOILA_APPSTORE=1` in `Package.swift` leaves Sparkle out and sets the `APPSTORE` compilation condition; **Check for Updates…** and the update settings are hidden. Everything else is the same code.
+
+```bash
+./scripts/build.sh --appstore
+```
+
+builds `build/appstore/Voilà.app`, signed like a normal build plus the sandbox, to try the sandbox on this Mac. It keeps its settings apart, in `~/Library/Containers/com.lopitaux.Voila`.
+
+```bash
+./scripts/build.sh --appstore --release
+```
+
+builds the upload: universal, signed with your **Apple Distribution** certificate, with the Mac App Store provisioning profile for the bundle id embedded (found among the installed profiles, or `APPSTORE_PROFILE=/path/to.provisionprofile`), wrapped in `dist/Voila-<version>-appstore.pkg` signed with your **Mac Installer Distribution** certificate. Send it with Transporter or `xcrun altool --upload-app -f dist/Voila-<version>-appstore.pkg -t macos`. This copy does not open on your Mac: it only runs once installed by the App Store or TestFlight.
+
+What the sandbox changes: the app can't look inside `~/Applications`, so Google Meet installed as a web app is not found (**Join** opens Meet in the browser, and Meet and LinkedIn show their generic icons).
+
 ## Project layout
 
 ```
@@ -144,6 +162,7 @@ Sources/Voila/
   Data/   TasksAPI.swift (REST client), TaskStore.swift (state + actions), TimeTracking.swift (notes codec)
   Views/  MainView, TaskRow, CompactPill, OnboardingView, RootView, Theme
 scripts/  build.sh, release.sh, make_icon.swift (draws the icon's layers)
+Resources/  Info.plist, PrivacyInfo.xcprivacy (privacy manifest), Voila-AppStore.entitlements (the store build's sandbox)
 assets/logo/AppIcon.icon  the app icon, an Icon Composer file: dark blue, with the Default, Dark, Clear and Tinted styles of macOS 26 drawn from the same layers
 ```
 

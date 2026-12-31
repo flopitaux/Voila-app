@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- The Mac App Store build (the appstore mode of scripts/build.sh). The direct download is not sandboxed. -->
+	<key>com.apple.security.app-sandbox</key>
+	<true/>
+	<!-- Google Tasks, Calendar and People APIs, and the anonymous usage counts. -->
+	<key>com.apple.security.network.client</key>
+	<true/>
+	<!-- Signing in: Google sends the browser back to a one-shot listener on 127.0.0.1. -->
+	<key>com.apple.security.network.server</key>
+	<true/>
+</dict>
+</plist>

@@ -1,5 +1,7 @@
 import Foundation
 import Observation
+
+#if !APPSTORE
 import Sparkle
 
 /// Auto-updates via Sparkle. Checks the appcast at launch and daily (Info.plist) and asks before
@@ -59,3 +61,23 @@ final class Updater {
         controller?.checkForUpdates(nil)
     }
 }
+
+#else
+
+/// The Mac App Store build: the store delivers updates, so there is no updater. `isAvailable`
+/// is false, which hides "Check for Updates…" and the update settings.
+@MainActor
+@Observable
+final class Updater {
+    let canCheckForUpdates = false
+    let checksAutomatically = false
+    let installsAutomatically = false
+    var isAvailable: Bool { false }
+
+    func start() {}
+    func setChecksAutomatically(_ on: Bool) {}
+    func setInstallsAutomatically(_ on: Bool) {}
+    func checkForUpdates() {}
+}
+
+#endif
