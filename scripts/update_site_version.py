@@ -24,8 +24,8 @@ docs, version, tag = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
 day = datetime.date.fromisoformat(sys.argv[4]) if len(sys.argv) > 4 else datetime.date.today()
 
 DMG = r'releases/download/v[^/"]+/Voila-[^/"]+\.dmg'
-for name in ("index.html", "best-mac-app-google-calendar-google-tasks.html", "changelog.html"):
-    replace(docs / name, DMG, f"releases/download/{tag}/Voila-{version}.dmg")
+for page in sorted(docs.glob("*.html")):  # the Download button is in the menu of every page
+    replace(page, DMG, f"releases/download/{tag}/Voila-{version}.dmg")
 replace(docs / "index.html", r'"softwareVersion": "[^"]+"', f'"softwareVersion": "{version}"')
 replace(docs / "llms.txt", r"- Current version: .*", f"- Current version: {version} ({day:%B %Y})")
 replace(docs / "sitemap.xml", r"(?<=<loc>https://voila-app\.dev/</loc><lastmod>)[^<]+", day.isoformat())
