@@ -353,7 +353,7 @@ html.tabbed .panel { min-height: 560px; animation: rise 0.25s ease-out; }
 .doc.home h2 { font-size: 30px; letter-spacing: -0.03em; margin-top: 0; }
 .doc .updated { color: var(--muted); font-size: 15px; margin-top: -8px; }
 .doc li { margin: 4px 0; }
-.doc code { background: #F1EEE7; border-radius: 6px; padding: 1px 5px; font-size: 0.9em; }
+.doc code { background: #F1EEE7; border-radius: 6px; padding: 1px 5px; font-size: 0.9em; overflow-wrap: anywhere; }
 
 .callout {
   border-left: 4px solid var(--tint);
