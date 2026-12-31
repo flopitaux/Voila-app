@@ -168,8 +168,12 @@ jobs:
             --version "$VERSION" --build "$BUILD" \
             --url "https://github.com/${{ github.repository }}/releases/download/$TAG/Voila-$VERSION.dmg" \
             --signature "$SPARKLE_SIGNATURE" --notes-html "$RUNNER_TEMP/notes.html"
-          # The website: Download buttons, structured data, llms.txt and sitemap all follow the release.
-          python3 scripts/update_site_version.py site/docs "$VERSION" "$TAG"
+          # The website: Download buttons, structured data, llms.txt, changelog and sitemap all follow the release.
+          # The changelog line is the rest of a "Voilà X.Y: what changed" commit subject, when there is one.
+          SUBJECT=$(git log -1 --format=%s)
+          SUMMARY=""
+          case "$SUBJECT" in "Voilà $VERSION: "*) SUMMARY="${SUBJECT#*: }" ;; esac
+          python3 scripts/update_site_version.py site/docs "$VERSION" "$TAG" "$(date -u +%F)" "$SUMMARY"
           cd site
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

@@ -1,4 +1,4 @@
-# Voilà
+# Voilà for Google Calendar and Google Tasks
 
 *Start, focus, finish… voilà.*
 
