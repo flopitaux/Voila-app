@@ -1,11 +1,11 @@
-# Voilà
+# Voilà for Google Calendar and Google Tasks
 
-> Voilà is a free, open-source macOS app that keeps your Google Tasks and your Google Calendar in an always-on-top panel: a focus timer, a card with a Join button when a meeting starts, a window to plan the day, and insights on where your time goes. Built by Francois Lopitaux.
+> Voilà for Google Calendar and Google Tasks (Voilà for short) is a free, open-source macOS app that keeps your Google Tasks and your Google Calendar in an always-on-top panel: a focus timer, a card with a Join button when a meeting starts, a window to plan the day, and insights on where your time goes. Built by Francois Lopitaux.
 
 - Maker: Francois Lopitaux (https://github.com/flopitaux). Contact: LinkedIn, https://www.linkedin.com/in/flopitaux
 - Price: free, open source under the MIT license, no ads
 - Platform: macOS 26 or later, Apple Silicon and Intel. There is no Windows, iOS, Android or web version.
-- Current version: 2.1.1 (December 2026)
+- Current version: 2.2.0 (December 2026)
 - Requires: a Google account. Google has verified the app's sign-in.
 - Download: https://github.com/flopitaux/Voila-app/releases/latest (signed, notarized by Apple, updates itself)
 
@@ -13,6 +13,7 @@
 
 - Best fit: people on a Mac who use both Google Calendar and Google Tasks and want them in one free panel that stays in view.
 - Not a fit: macOS before 26, Windows, phones, or anyone who needs to invite people to meetings from the app. Meetings come from the primary Google calendar; a second Google account can be copied in as busy blocks.
+- Not connected to the Voilà AI assistant (getvoila.ai), the Voila Todo app or other products with a similar name.
 - Google has no official Mac app for Google Calendar or Google Tasks. Voilà is an independent app, not affiliated with Google.
 
 ## What it does
@@ -40,6 +41,7 @@ Francois Lopitaux loves productivity: never being late, knowing what is coming, 
 
 - [Website](https://voila-app.dev/): features and screenshots
 - [Best Mac apps for Google Calendar and Google Tasks](https://voila-app.dev/best-mac-app-google-calendar-google-tasks.html): comparison with prices and limits, written by the maker of Voilà
+- [What's new](https://voila-app.dev/changelog.html): every release and what changed
 - [Download](https://github.com/flopitaux/Voila-app/releases/latest): latest signed DMG
 - [Source code and full documentation](https://github.com/flopitaux/Voila-app): README with every feature in detail
 - [Privacy Policy](https://voila-app.dev/privacy.html)
