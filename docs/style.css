@@ -392,16 +392,17 @@ html.tabbed .panel { min-height: 560px; animation: rise 0.25s ease-out; }
 .cta .small { color: rgba(255, 255, 255, 0.72); margin: 20px 0 0; }
 .cta .small a { color: #fff; }
 
-footer.site {
-  padding: 22px 4px 40px;
-  color: var(--muted);
-  font-size: 14px;
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-footer.site a { color: var(--muted); }
+footer.site { margin-top: 56px; padding: 40px 4px; border-top: 1px solid var(--line); color: var(--muted); font-size: 15px; }
+.sitemap { display: grid; grid-template-columns: 2fr 1fr 1fr 1fr; gap: 32px; }
+.sitemap .brand a { display: inline-flex; align-items: center; gap: 10px; font-weight: 700; font-size: 20px; letter-spacing: -0.3px; }
+.sitemap .brand p { margin: 10px 0 0; max-width: 240px; }
+.sitemap h2 { margin: 0 0 8px; font-size: 14px; font-weight: 600; color: var(--muted); }
+.sitemap ul { list-style: none; margin: 0; padding: 0; }
+.sitemap li a { display: inline-block; padding: 5px 0; }
+.sitemap a { color: var(--text); text-decoration: none; }
+.sitemap a:hover { text-decoration: underline; }
+footer.site .legal { margin: 32px 0 0; font-size: 14px; }
+footer.site .legal a { color: var(--muted); }
 
 @media (min-width: 901px) {
   .panel.wide .tile { padding: 36px 56px 0; align-items: flex-end; }
@@ -473,7 +474,6 @@ footer.site a { color: var(--muted); }
   .doc.home h2 { font-size: 24px; }
   .cta { margin: 60px 0 24px; padding: 48px 20px; border-radius: 26px; }
   .cta .button { display: flex; justify-content: center; }
-  footer.site { flex-direction: column; }
 }
 
 /* Pages of their own: the first block sits right under the menu */
@@ -518,3 +518,9 @@ header.site .menu { display: none; }
   .section-title.first { margin-top: 44px; }
 }
 @media (max-width: 560px) { .feature.link { display: grid; } .feature.link .more { grid-column: 2; padding-top: 8px; } }
+
+@media (max-width: 760px) {
+  .sitemap { grid-template-columns: 1fr 1fr; gap: 28px 20px; }
+  .sitemap .brand { grid-column: 1 / -1; }
+  .sitemap li a { padding: 8px 0; }
+}
