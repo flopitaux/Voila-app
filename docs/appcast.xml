@@ -6,6 +6,17 @@
     <description>Voilà updates</description>
     <language>en</language>
     <item>
+      <title>Version 2.2.0</title>
+      <pubDate>Thu, 31 Dec 2026 02:11:35 GMT</pubDate>
+      <sparkle:version>20</sparkle:version>
+      <sparkle:shortVersionString>2.2.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[<p>Signed with Developer ID and notarized by Apple: open the DMG and drag <strong>Voilà</strong> to <strong>Applications</strong>. Requires macOS 26 or later (Apple Silicon or Intel).</p>
+<p>SHA-256 <code class="notranslate">ca6f797246c5907de8b610a56665e907ab27ff1ea8848ac7c55ec600e0a4e843</code></p>
+<p>See the <a href="https://github.com/flopitaux/Voila-app/commits/v2.2.0">commit history</a> for changes.</p>]]></description>
+      <enclosure url="https://github.com/flopitaux/Voila-app/releases/download/v2.2.0/Voila-2.2.0.dmg" type="application/octet-stream" sparkle:edSignature="26nexVdqX71peaRvSyVvXTU0ex3zhgSXHA6Gm7uc41mqzdoC4IP7zxLZJOicn8nILUXD/n2XnLOvhnih4juNCQ==" length="10148329"/>
+    </item>
+    <item>
       <title>Version 2.1.1</title>
       <pubDate>Tue, 22 Dec 2026 06:17:53 GMT</pubDate>
       <sparkle:version>19</sparkle:version>
