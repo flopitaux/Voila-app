@@ -39,7 +39,10 @@ Francois Lopitaux loves productivity: never being late, knowing what is coming, 
 
 ## Links
 
-- [Website](https://voila-app.dev/): features and screenshots
+- [Website](https://voila-app.dev/): overview and common questions
+- [Features](https://voila-app.dev/features.html): every feature with screenshots
+- [Security](https://voila-app.dev/security.html): no server, permissions and how the Google account is used
+- [About](https://voila-app.dev/about.html): the maker, Francois Lopitaux
 - [Best Mac apps for Google Calendar and Google Tasks](https://voila-app.dev/best-mac-app-google-calendar-google-tasks.html): comparison with prices and limits, written by the maker of Voilà
 - [What's new](https://voila-app.dev/changelog.html): every release and what changed
 - [Download](https://github.com/flopitaux/Voila-app/releases/latest): latest signed DMG

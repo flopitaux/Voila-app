@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Security: no server, just your Mac and Google – Voilà</title>
+  <meta name="description" content="How Voilà keeps your Google Calendar and Google Tasks safe: no server, sign-in on Google's page, three permissions, open source, notarized by Apple.">
+  <meta name="author" content="Francois Lopitaux">
+  <meta name="robots" content="index, follow, max-image-preview:large">
+  <link rel="canonical" href="https://voila-app.dev/security.html">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Voilà for Google Calendar and Google Tasks">
+  <meta property="og:title" content="Security: no server, just your Mac and Google – Voilà">
+  <meta property="og:description" content="How Voilà keeps your Google Calendar and Google Tasks safe: no server, sign-in on Google's page, three permissions, open source, notarized by Apple.">
+  <meta property="og:image" content="https://voila-app.dev/screenshot-day.png">
+  <meta property="og:url" content="https://voila-app.dev/security.html">
+  <meta name="twitter:card" content="summary_large_image">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "WebPage", "name": "Voilà security", "url": "https://voila-app.dev/security.html", "about": {"@id": "https://voila-app.dev/#app"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Voilà", "item": "https://voila-app.dev/"}, {"@type": "ListItem", "position": 2, "name": "Security", "item": "https://voila-app.dev/security.html"}]}]}</script>
+  <link rel="icon" href="favicon.png">
+  <link rel="apple-touch-icon" href="logo-256.png">
+  <meta name="theme-color" content="#14265C">
+  <link rel="stylesheet" href="style.css">
+  <script src="analytics.js" defer></script>
+</head>
+<body>
+  <div class="wrap">
+    <header class="site">
+      <a class="brand" href="./" aria-label="Voilà home"><img src="logo-256.png" alt="" width="32" height="32">Voilà</a>
+      <nav aria-label="Main">
+        <a href="features.html">Features</a>
+        <a href="best-mac-app-google-calendar-google-tasks.html">Compare</a>
+        <a href="security.html" aria-current="page">Security</a>
+        <a href="about.html">About</a>
+        <a href="https://github.com/flopitaux/Voila-app" target="_blank" rel="noopener">GitHub</a>
+        <a href="privacy.html">Privacy</a>
+        <a href="terms.html">Terms</a>
+        <a class="pill" href="https://github.com/flopitaux/Voila-app/releases/download/v2.2.0/Voila-2.2.0.dmg">Download</a>
+      </nav>
+      <details class="menu">
+        <summary>Menu</summary>
+        <nav aria-label="Menu">
+          <a href="features.html">Features</a>
+          <a href="best-mac-app-google-calendar-google-tasks.html">Compare</a>
+          <a href="security.html" aria-current="page">Security</a>
+          <a href="about.html">About</a>
+          <a href="https://github.com/flopitaux/Voila-app" target="_blank" rel="noopener">GitHub</a>
+          <a href="privacy.html">Privacy</a>
+          <a href="terms.html">Terms</a>
+        </nav>
+      </details>
+    </header>
+
+    <main>
+    <section class="secure first">
+      <span class="label">Security</span>
+      <h1>No server. Just your Mac and your Google account.</h1>
+      <p class="lead">Voilà has no backend and no account of its own. The app on your computer talks directly to Google, and your tasks and meetings never pass through anyone else, me included.</p>
+      <div class="path" role="img" aria-label="Your Mac talks directly to your Google account over an encrypted connection, with no Voilà server in between">
+        <span class="node">Your Mac<small>Voilà runs here</small></span>
+        <span class="wire">encrypted, direct</span>
+        <span class="node">Your Google account<small>Tasks and Calendar live here</small></span>
+      </div>
+      <div class="points">
+        <div><h3>Nothing in between</h3><p>There is no Voilà server to store, read or leak your data. Your tasks and events stay in your Google account.</p></div>
+        <div><h3>You sign in with Google</h3><p>On Google's own page, in your browser. Voilà never sees your password, and its access key stays in your Mac's Keychain.</p></div>
+        <div><h3>Verified and notarized</h3><p>Google has verified the app and the permissions it asks for. Apple has checked and notarized every download.</p></div>
+        <div><h3>Open source</h3><p>Every line is on <a href="https://github.com/flopitaux/Voila-app" target="_blank" rel="noopener">GitHub</a>, so anyone can check what the app does. Revoke its access at any time from your Google account.</p></div>
+      </div>
+      <p class="fine">The only other things the app sends: a check for updates, and anonymous counts of which features are used (never a title, a name or anything from Google), which you can switch off in Settings. Details in the <a href="privacy.html">Privacy Policy</a>.</p>
+    </section>
+
+    <section class="doc home">
+      <h2>How Voilà uses your Google account</h2>
+      <p>Voilà asks for three permissions: access to <strong>your Google Tasks</strong>, access to <strong>the events on the Google calendars you own</strong>, and read-only access to <strong>your organization's directory</strong> (to show the picture, job title and place in the organization of the colleagues you meet).</p>
+      <p>It uses the first only to show, create, update, complete, reorder and delete your tasks when you ask it to, and to save the time you track in each task's notes. It uses the second to show your meetings, to send your own reply to an invitation (Yes, Maybe or No), and, only for the features you use, to put blocks on your own calendar: the time you hold for a task, focus blocks if you turn on focus protection, copies of a second account's events if you turn on Calendar Sync, and the color of your own copy of an event if you turn on Colors by type. Voilà moves or removes only the blocks it created itself. It never invites anyone and never changes or deletes other people's events.</p>
+      <p>Voilà runs on your Mac and there is no Voilà server: your tasks and events travel only between your Mac and Google, and are never collected, sold or shared. The app sends anonymous usage statistics (which features are used, never their content), which you can turn off in Settings. Read the full <a href="privacy.html">Privacy Policy</a>.</p>
+    </section>
+
+    <section class="cta">
+      <img src="logo-256.png" alt="">
+      <h2>Start, focus, finish… voilà.</h2>
+      <a class="button light" href="https://github.com/flopitaux/Voila-app/releases/download/v2.2.0/Voila-2.2.0.dmg">Download for macOS</a>
+      <p class="small">Signed and notarized · updates itself · <a href="changelog.html">what's new</a> · <a href="https://github.com/flopitaux/Voila-app/issues" target="_blank" rel="noopener">report an issue</a></p>
+    </section>
+    </main>
+
+    <footer class="site">
+      <span>© 2026 <a href="about.html" rel="author">Francois Lopitaux</a> · Voilà is not affiliated with Google.</span>
+      <span><a href="https://www.linkedin.com/in/flopitaux" rel="me noopener">LinkedIn</a> · <a href="https://github.com/flopitaux/Voila-app" target="_blank" rel="noopener">GitHub</a> · <a href="best-mac-app-google-calendar-google-tasks.html">Mac apps compared</a> · <a href="changelog.html">What's new</a> · <a href="privacy.html">Privacy Policy</a> · <a href="terms.html">Terms of Service</a></span>
+    </footer>
+  </div>
+</body>
+</html>
