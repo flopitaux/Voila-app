@@ -5,9 +5,15 @@
 - Maker: Francois Lopitaux (https://github.com/flopitaux). Contact: LinkedIn, https://www.linkedin.com/in/flopitaux
 - Price: free, open source under the MIT license, no ads
 - Platform: macOS 26 or later, Apple Silicon and Intel. There is no Windows, iOS, Android or web version.
-- Current version: 2.2.0 (December 2026)
+- Current version: 2.1.1 (December 2026)
 - Requires: a Google account. Google has verified the app's sign-in.
 - Download: https://github.com/flopitaux/Voila-app/releases/latest (signed, notarized by Apple, updates itself)
+
+## Who it is for
+
+- Best fit: people on a Mac who use both Google Calendar and Google Tasks and want them in one free panel that stays in view.
+- Not a fit: macOS before 26, Windows, phones, or anyone who needs to invite people to meetings from the app. Meetings come from the primary Google calendar; a second Google account can be copied in as busy blocks.
+- Google has no official Mac app for Google Calendar or Google Tasks. Voilà is an independent app, not affiliated with Google.
 
 ## What it does
 
@@ -33,6 +39,7 @@ Francois Lopitaux loves productivity: never being late, knowing what is coming, 
 ## Links
 
 - [Website](https://voila-app.dev/): features and screenshots
+- [Best Mac apps for Google Calendar and Google Tasks](https://voila-app.dev/best-mac-app-google-calendar-google-tasks.html): comparison with prices and limits, written by the maker of Voilà
 - [Download](https://github.com/flopitaux/Voila-app/releases/latest): latest signed DMG
 - [Source code and full documentation](https://github.com/flopitaux/Voila-app): README with every feature in detail
 - [Privacy Policy](https://voila-app.dev/privacy.html)

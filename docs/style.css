@@ -135,6 +135,15 @@ header.site nav a.pill:hover { background: #2A2F3A; }
   margin: 0;
   max-width: 720px;
 }
+.hero h1 .kicker {
+  display: block;
+  margin: 0 0 18px;
+  font-size: clamp(18px, 2vw, 24px);
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.85);
+}
 .hero .side { max-width: 320px; flex: 0 0 auto; padding-bottom: 8px; }
 .hero .side p { font-size: 21px; line-height: 1.3; margin: 0 0 20px; letter-spacing: -0.01em; }
 .hero .side .button { margin: 0 8px 8px 0; }
@@ -352,6 +361,20 @@ html.tabbed .panel { min-height: 560px; animation: rise 0.25s ease-out; }
   padding: 12px 16px;
   border-radius: 8px;
 }
+
+/* Comparison guide */
+.doc.guide { max-width: 980px; }
+.doc.guide h1 { line-height: 1.1; }
+.doc.guide h3 { margin: 22px 0 6px; font-size: 18px; }
+.doc.guide h3 + p { margin-top: 0; }
+.doc.guide .sources { margin-top: 30px; }
+.doc.guide figure { margin: 24px 0; }
+.doc.guide figure img { display: block; border-radius: 12px; }
+.doc.guide figcaption { margin-top: 8px; font-size: 14px; color: var(--muted); }
+.doc .table { overflow-x: auto; }
+.doc table { width: 100%; min-width: 760px; border-collapse: collapse; font-size: 15px; line-height: 1.4; }
+.doc th, .doc td { padding: 12px 12px 12px 0; border-top: 1px solid var(--line); text-align: left; vertical-align: top; }
+.doc thead th { border-top: 0; font-size: 14px; color: var(--muted); }
 
 /* Closing call to action */
 .cta {
