@@ -212,8 +212,8 @@ Entered in App Store Connect on 2026-12-30 (saved, nothing submitted):
 - [x] Six screenshots uploaded (assets/appstore)
 - [x] Availability: 174 regions, all except China mainland; future regions included
 
-Still to do:
+- [x] Demo Google account (dvoilaapp) with sample meetings and tasks, and review contact entered
+- [x] EU trader status declared: non-trader
+- [x] Release option: automatic after approval
 
-- [ ] Demo Google account created and entered, with the review contact details
-- [ ] EU trader status declared
-- [ ] Release option chosen (manual, or automatic after approval)
+**Submitted for review on 2026-12-30.** Status: Waiting for Review.
